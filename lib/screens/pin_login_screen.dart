@@ -1,0 +1,159 @@
+import 'package:flutter/material.dart';
+
+class PinLoginScreen extends StatefulWidget {
+  const PinLoginScreen({super.key});
+
+  @override
+  State<PinLoginScreen> createState() => _PinLoginScreenState();
+}
+
+class _PinLoginScreenState extends State<PinLoginScreen> {
+  String _pin = '';
+
+  void _addDigit(String digit) {
+    if (_pin.length >= 6) return;
+
+    setState(() {
+      _pin += digit;
+    });
+  }
+
+  void _removeDigit() {
+    if (_pin.isEmpty) return;
+
+    setState(() {
+      _pin = _pin.substring(0, _pin.length - 1);
+    });
+  }
+
+  void _clearPin() {
+    setState(() {
+      _pin = '';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 32),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(
+                    Icons.restaurant,
+                    size: 70,
+                    color: Colors.orange,
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  const Text(
+                    'TRES PUNTOS CAFE',
+                    style: TextStyle(
+                      fontSize: 28,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+
+                  const SizedBox(height: 10),
+
+                  const Text(
+                    'Ingresa tu PIN',
+                    style: TextStyle(
+                      fontSize: 18,
+                      color: Colors.grey,
+                    ),
+                  ),
+
+                  const SizedBox(height: 25),
+
+                  // Indicadores del PIN
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(
+                      6,
+                      (index) => Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 7),
+                        width: 14,
+                        height: 14,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: index < _pin.length
+                              ? Colors.orange
+                              : const Color.fromARGB(255, 39, 14, 225),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 35),
+
+                  // Teclado
+                  _buildKeyboard(),
+
+                  const SizedBox(height: 20),
+
+                  TextButton(
+                    onPressed: _clearPin,
+                    child: const Text('Limpiar'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildKeyboard() {
+    final keys = [
+      '1', '2', '3',
+      '4', '5', '6',
+      '7', '8', '9',
+      '',  '0', '⌫',
+    ];
+
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: keys.length,
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        childAspectRatio: 2.2,
+      ),
+      itemBuilder: (context, index) {
+        final key = keys[index];
+
+        if (key.isEmpty) {
+          return const SizedBox();
+        }
+
+        return ElevatedButton(
+          onPressed: key == '⌫'
+              ? _removeDigit
+              : () => _addDigit(key),
+          style: ElevatedButton.styleFrom(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          child: Text(
+            key,
+            style: const TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
