@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../services/device_service.dart';
+import 'pin_login_screen.dart';
 
 class DeviceSetupScreen extends StatefulWidget {
   const DeviceSetupScreen({super.key});
@@ -41,13 +42,17 @@ class _DeviceSetupScreenState extends State<DeviceSetupScreen> {
       if (!mounted) return;
 
       if (registered) {
-        // Por ahora mostramos un mensaje.
-        // Después aquí navegaremos a la pantalla del PIN.
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Dispositivo registrado correctamente'),
-          ),
-        );
+          Navigator.pushReplacement(
+
+    context,
+
+    MaterialPageRoute(
+
+      builder: (_) => const PinLoginScreen(),
+
+    ),
+
+  );
       } else {
         setState(() {
           _errorMessage = 'No fue posible registrar el dispositivo.';

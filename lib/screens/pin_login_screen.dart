@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import '../services/api_service.dart';
+import '../services/device_service.dart';
+import 'tables_screen.dart';
 
 class PinLoginScreen extends StatefulWidget {
   const PinLoginScreen({super.key});
@@ -9,14 +12,20 @@ class PinLoginScreen extends StatefulWidget {
 
 class _PinLoginScreenState extends State<PinLoginScreen> {
   String _pin = '';
+  bool _loading = false;
+  String? _errorMessage;
 
-  void _addDigit(String digit) {
-    if (_pin.length >= 6) return;
+void _addDigit(String digit) {
+  if (_pin.length >= 6 || _loading) return;
 
-    setState(() {
-      _pin += digit;
-    });
+  setState(() {
+    _pin += digit;
+  });
+
+  if (_pin.length == 6) {
+    _login();
   }
+}
 
   void _removeDigit() {
     if (_pin.isEmpty) return;
@@ -25,6 +34,60 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
       _pin = _pin.substring(0, _pin.length - 1);
     });
   }
+
+  Future<void> _login() async {
+  if (_pin.length != 6 || _loading) return;
+
+  setState(() {
+    _loading = true;
+    _errorMessage = null;
+  });
+
+  try {
+    final deviceId = await DeviceService().getDeviceId();
+
+    final result = await ApiService().loginWithPin(
+      deviceId: deviceId,
+      pin: _pin,
+    );
+
+    if (!mounted) return;
+
+  if (result['success'] == true) {
+  final user = result['user'];
+
+  print('Login correcto');
+  print('Usuario: ${user['first_name']} ${user['last_name']}');
+  print('Rol: ${user['role']}');
+  print('Token: ${result['token']}');
+
+  Navigator.pushReplacement(
+    context,
+    MaterialPageRoute(
+      builder: (context) => const TablesScreen(),
+    ),
+  );
+}else {
+      setState(() {
+        _errorMessage =
+            result['message'] ?? 'PIN incorrecto.';
+        _pin = '';
+      });
+    }
+  } catch (e) {
+    if (!mounted) return;
+
+    setState(() {
+      _errorMessage = 'No se pudo conectar con el servidor.';
+    });
+  } finally {
+    if (mounted) {
+      setState(() {
+        _loading = false;
+      });
+    }
+  }
+}
 
   void _clearPin() {
     setState(() {
@@ -73,25 +136,55 @@ class _PinLoginScreenState extends State<PinLoginScreen> {
                   const SizedBox(height: 25),
 
                   // Indicadores del PIN
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: List.generate(
-                      6,
-                      (index) => Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 7),
-                        width: 14,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: index < _pin.length
-                              ? Colors.orange
-                              : const Color.fromARGB(255, 39, 14, 225),
-                        ),
-                      ),
-                    ),
-                  ),
+              // Indicadores del PIN
+Row(
+  mainAxisAlignment: MainAxisAlignment.center,
+  children: List.generate(
+    6,
+    (index) => Container(
+      margin: const EdgeInsets.symmetric(horizontal: 7),
+      width: 14,
+      height: 14,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: index < _pin.length
+            ? Colors.orange
+            : const Color.fromARGB(255, 39, 14, 225),
+      ),
+    ),
+  ),
+),
 
-                  const SizedBox(height: 35),
+// Cargando
+if (_loading)
+  const Padding(
+    padding: EdgeInsets.only(top: 15),
+    child: SizedBox(
+      width: 24,
+      height: 24,
+      child: CircularProgressIndicator(
+        strokeWidth: 2,
+      ),
+    ),
+  ),
+
+// Error
+if (_errorMessage != null)
+  Padding(
+    padding: const EdgeInsets.only(top: 15),
+    child: Text(
+      _errorMessage!,
+      textAlign: TextAlign.center,
+      style: const TextStyle(
+        color: Colors.red,
+        fontWeight: FontWeight.w500,
+      ),
+    ),
+  ),
+
+const SizedBox(height: 35),
+
+
 
                   // Teclado
                   _buildKeyboard(),

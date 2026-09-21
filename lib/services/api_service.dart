@@ -2,8 +2,6 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class ApiService {
-  // Para el emulador Android, 127.0.0.1 apunta al propio emulador.
-  // Para acceder al Laravel que corre en tu Mac usamos 10.0.2.2.
   static const String baseUrl = 'http://10.0.2.2:8000/api';
 
   Future<bool> checkDevice(String deviceId) async {
@@ -27,29 +25,57 @@ class ApiService {
   }
 
   Future<bool> registerDevice({
-  required String deviceId,
-  required String email,
-  required String password,
-  String? name,
-}) async {
-  final response = await http.post(
-    Uri.parse('$baseUrl/device/register'),
-    headers: {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-    },
-    body: jsonEncode({
-      'device_id': deviceId,
-      'email': email,
-      'password': password,
-      'name': name,
-    }),
-  );
+    required String deviceId,
+    required String email,
+    required String password,
+    String? name,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/device/register'),
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'device_id': deviceId,
+        'email': email,
+        'password': password,
+        'name': name,
+      }),
+    );
 
-  if (response.statusCode == 200) {
-    return true;
+    if (response.statusCode == 200) {
+      return true;
+    }
+
+    return false;
   }
 
-  return false;
-}
+  Future<Map<String, dynamic>> loginWithPin({
+    required String deviceId,
+    required String pin,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/login/pin'),
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'device_id': deviceId,
+        'pin': pin,
+      }),
+    );
+
+    final data = jsonDecode(response.body);
+
+    if (response.statusCode == 200) {
+      return data;
+    }
+
+    return {
+      'success': false,
+      'message': data['message'] ?? 'No fue posible iniciar sesión.',
+    };
+  }
 }
