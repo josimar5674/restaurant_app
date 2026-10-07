@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../services/floor_plan_service.dart';
+import '../services/api_service.dart';
+import 'order_screen.dart';
+import 'orders_for_table_screen.dart';
 
 class TablesScreen extends StatefulWidget {
   const TablesScreen({super.key});
@@ -11,8 +14,9 @@ class TablesScreen extends StatefulWidget {
 
 class _TablesScreenState extends State<TablesScreen> {
   final FloorPlanService _floorPlanService = FloorPlanService();
-  final TransformationController _floorPlanController = TransformationController();
-
+  final ApiService _apiService = ApiService();
+  final TransformationController _floorPlanController =
+      TransformationController();
   bool _loading = true;
   String? _error;
 
@@ -67,15 +71,11 @@ class _TablesScreenState extends State<TablesScreen> {
   }
 
   List<dynamic> get _tables {
-    return _objects
-        .where((object) => object['type'] == 'table')
-        .toList();
+    return _objects.where((object) => object['type'] == 'table').toList();
   }
 
   List<dynamic> get _walls {
-    return _objects
-        .where((object) => object['type'] == 'wall')
-        .toList();
+    return _objects.where((object) => object['type'] == 'wall').toList();
   }
 
   @override
@@ -83,9 +83,7 @@ class _TablesScreenState extends State<TablesScreen> {
     if (_loading) {
       return const Scaffold(
         backgroundColor: Color(0xFFF6F7F9),
-        body: Center(
-          child: CircularProgressIndicator(),
-        ),
+        body: Center(child: CircularProgressIndicator()),
       );
     }
 
@@ -104,16 +102,10 @@ class _TablesScreenState extends State<TablesScreen> {
               const SizedBox(height: 16),
               const Text(
                 'No se pudo cargar el salón',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 8),
-              Text(
-                _error!,
-                textAlign: TextAlign.center,
-              ),
+              Text(_error!, textAlign: TextAlign.center),
               const SizedBox(height: 20),
               ElevatedButton.icon(
                 onPressed: () {
@@ -139,9 +131,7 @@ class _TablesScreenState extends State<TablesScreen> {
         child: Column(
           children: [
             _buildHeader(),
-            Expanded(
-              child: _buildFloorPlan(),
-            ),
+            Expanded(child: _buildFloorPlan()),
           ],
         ),
       ),
@@ -152,17 +142,10 @@ class _TablesScreenState extends State<TablesScreen> {
     final areaName = _selectedArea?['name'] ?? 'Sin área';
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 24,
-        vertical: 16,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(
-          bottom: BorderSide(
-            color: Color(0xFFE5E7EB),
-          ),
-        ),
+        border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
       ),
       child: Row(
         children: [
@@ -196,10 +179,7 @@ class _TablesScreenState extends State<TablesScreen> {
               ),
               Text(
                 'Restaurant POS',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Color(0xFF6B7280),
-                ),
+                style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
               ),
             ],
           ),
@@ -208,16 +188,11 @@ class _TablesScreenState extends State<TablesScreen> {
 
           // Selector de área
           Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 4,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
             decoration: BoxDecoration(
               color: const Color(0xFFF8FAFC),
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: const Color(0xFFE2E8F0),
-              ),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
             child: DropdownButtonHideUnderline(
               child: DropdownButton<int>(
@@ -227,43 +202,34 @@ class _TablesScreenState extends State<TablesScreen> {
                   color: Color(0xFF475569),
                 ),
                 borderRadius: BorderRadius.circular(14),
-                items: List.generate(
-                  _areas.length,
-                  (index) {
-                    final area = _areas[index];
+                items: List.generate(_areas.length, (index) {
+                  final area = _areas[index];
 
-                    final objects =
-                        (area['objects'] as List?) ?? [];
+                  final objects = (area['objects'] as List?) ?? [];
 
-                    final tables = objects
-                        .where(
-                          (object) =>
-                              object['type'] == 'table',
-                        )
-                        .length;
+                  final tables = objects
+                      .where((object) => object['type'] == 'table')
+                      .length;
 
-                    return DropdownMenuItem<int>(
-                      value: index,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.room_rounded,
-                            size: 18,
-                            color: Color(0xFFF97316),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '${area['name']}  ·  $tables mesas',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+                  return DropdownMenuItem<int>(
+                    value: index,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.room_rounded,
+                          size: 18,
+                          color: Color(0xFFF97316),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${area['name']}  ·  $tables mesas',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
                 onChanged: (value) {
                   if (value == null) return;
 
@@ -304,18 +270,13 @@ class _TablesScreenState extends State<TablesScreen> {
           IconButton(
             onPressed: _loadFloorPlan,
             tooltip: 'Actualizar',
-            icon: const Icon(
-              Icons.refresh_rounded,
-            ),
+            icon: const Icon(Icons.refresh_rounded),
           ),
 
           const SizedBox(width: 8),
 
           Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 9,
-            ),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
             decoration: BoxDecoration(
               color: const Color(0xFFF8FAFC),
               borderRadius: BorderRadius.circular(12),
@@ -347,20 +308,14 @@ class _TablesScreenState extends State<TablesScreen> {
     );
   }
 
-  Widget _buildStatusIndicator({
-    required Color color,
-    required String label,
-  }) {
+  Widget _buildStatusIndicator({required Color color, required String label}) {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
           width: 9,
           height: 9,
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-          ),
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 6),
         Text(
@@ -375,108 +330,90 @@ class _TablesScreenState extends State<TablesScreen> {
     );
   }
 
-Widget _buildFloorPlan() {
-  return LayoutBuilder(
-    builder: (context, constraints) {
-      const designWidth = 1280.0;
-      const designHeight = 650.0;
+  Widget _buildFloorPlan() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const designWidth = 1280.0;
+        const designHeight = 650.0;
 
-      // Zoom inicial.
-      //
-      // 1.0 = tamaño original
-      // 1.25 = 25% más grande
-      // 1.5 = 50% más grande
-      const initialZoom = 1.25;
+        // Zoom inicial.
+        //
+        // 1.0 = tamaño original
+        // 1.25 = 25% más grande
+        // 1.5 = 50% más grande
+        const initialZoom = 1.25;
 
-      return InteractiveViewer(
-        transformationController: _floorPlanController,
+        return InteractiveViewer(
+          transformationController: _floorPlanController,
 
-        // Zoom mínimo.
-        minScale: 0.8,
+          // Zoom mínimo.
+          minScale: 0.8,
 
-        // Zoom máximo.
-        maxScale: 3.0,
+          // Zoom máximo.
+          maxScale: 3.0,
 
-        // Permitir desplazamiento aunque el plano
-        // sea más grande que la pantalla.
-        panEnabled: true,
+          // Permitir desplazamiento aunque el plano
+          // sea más grande que la pantalla.
+          panEnabled: true,
 
-        // Permitir pinch-to-zoom.
-        scaleEnabled: true,
+          // Permitir pinch-to-zoom.
+          scaleEnabled: true,
 
-        // El plano mantiene sus dimensiones reales.
-        constrained: false,
+          // El plano mantiene sus dimensiones reales.
+          constrained: false,
 
-        // Permite mover el plano un poco más allá
-        // de los límites visibles.
-        boundaryMargin: const EdgeInsets.all(250),
+          // Permite mover el plano un poco más allá
+          // de los límites visibles.
+          boundaryMargin: const EdgeInsets.all(250),
 
-        // Centrar inicialmente el lienzo.
-        alignment: Alignment.center,
-
-        child: Transform.scale(
-          scale: initialZoom,
+          // Centrar inicialmente el lienzo.
           alignment: Alignment.center,
 
-          child: Container(
-            width: designWidth,
-            height: designHeight,
+          child: Transform.scale(
+            scale: initialZoom,
+            alignment: Alignment.center,
 
-            decoration: BoxDecoration(
-              color: const Color(0xFFFDFDFD),
-              borderRadius: BorderRadius.circular(22),
-              border: Border.all(
-                color: const Color(0xFFE2E8F0),
+            child: Container(
+              width: designWidth,
+              height: designHeight,
+
+              decoration: BoxDecoration(
+                color: const Color(0xFFFDFDFD),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x12000000),
+                    blurRadius: 20,
+                    offset: Offset(0, 6),
+                  ),
+                ],
               ),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x12000000),
-                  blurRadius: 20,
-                  offset: Offset(0, 6),
-                ),
-              ],
-            ),
 
-            clipBehavior: Clip.antiAlias,
+              clipBehavior: Clip.antiAlias,
 
-            child: Stack(
-              children: [
-
-                // Fondo
-                Positioned.fill(
-                  child: CustomPaint(
-                    painter: FloorGridPainter(
-                      scale: 1.0,
-                    ),
-                  ),
-                ),
-
-                // Muros
-                for (final wall in _walls)
-                  _buildWall(
-                    wall,
-                    1.0,
+              child: Stack(
+                children: [
+                  // Fondo
+                  Positioned.fill(
+                    child: CustomPaint(painter: FloorGridPainter(scale: 1.0)),
                   ),
 
-                // Mesas
-                for (final table in _tables)
-                  _buildTable(
-                    table,
-                    1.0,
-                  ),
-              ],
+                  // Muros
+                  for (final wall in _walls) _buildWall(wall, 1.0),
+
+                  // Mesas
+                  for (final table in _tables) _buildTable(table, 1.0),
+                ],
+              ),
             ),
           ),
-        ),
-      );
-    },
-  );
-}
+        );
+      },
+    );
+  }
 
-  Widget _buildTable(
-    dynamic table,
-    double scale,
-  ) {
+  Widget _buildTable(dynamic table, double scale) {
     final x = _toDouble(table['x']);
     final y = _toDouble(table['y']);
 
@@ -497,50 +434,26 @@ Widget _buildFloorPlan() {
         angle: rotation * math.pi / 180,
         child: GestureDetector(
           onTap: () {
-            _openTable(table);
+            _handleTableTap(table);
           },
           child: shape == 'round'
-              ? _buildRoundTable(
-                  name,
-                  width,
-                  height,
-                )
-              : _buildSquareTable(
-                  name,
-                  width,
-                  height,
-                ),
+              ? _buildRoundTable(name, width, height)
+              : _buildSquareTable(name, width, height),
         ),
       ),
     );
   }
 
-  Widget _buildSquareTable(
-    String name,
-    double width,
-    double height,
-  ) {
+  Widget _buildSquareTable(String name, double width, double height) {
     return Stack(
       clipBehavior: Clip.none,
       alignment: Alignment.center,
       children: [
         // Sillas
-        Positioned(
-          left: -10,
-          child: _chair(),
-        ),
-        Positioned(
-          right: -10,
-          child: _chair(),
-        ),
-        Positioned(
-          top: -10,
-          child: _chair(),
-        ),
-        Positioned(
-          bottom: -10,
-          child: _chair(),
-        ),
+        Positioned(left: -10, child: _chair()),
+        Positioned(right: -10, child: _chair()),
+        Positioned(top: -10, child: _chair()),
+        Positioned(bottom: -10, child: _chair()),
 
         // Mesa
         Container(
@@ -549,10 +462,7 @@ Widget _buildFloorPlan() {
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: const Color(0xFF334155),
-              width: 2,
-            ),
+            border: Border.all(color: const Color(0xFF334155), width: 2),
             boxShadow: const [
               BoxShadow(
                 color: Color(0x18000000),
@@ -564,9 +474,7 @@ Widget _buildFloorPlan() {
           child: Center(
             child: FittedBox(
               child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 5,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 5),
                 child: Text(
                   name,
                   style: const TextStyle(
@@ -583,33 +491,17 @@ Widget _buildFloorPlan() {
     );
   }
 
-  Widget _buildRoundTable(
-    String name,
-    double width,
-    double height,
-  ) {
+  Widget _buildRoundTable(String name, double width, double height) {
     final size = math.min(width, height) * 0.82;
 
     return Stack(
       clipBehavior: Clip.none,
       alignment: Alignment.center,
       children: [
-        Positioned(
-          left: -8,
-          child: _chair(),
-        ),
-        Positioned(
-          right: -8,
-          child: _chair(),
-        ),
-        Positioned(
-          top: -8,
-          child: _chair(),
-        ),
-        Positioned(
-          bottom: -8,
-          child: _chair(),
-        ),
+        Positioned(left: -8, child: _chair()),
+        Positioned(right: -8, child: _chair()),
+        Positioned(top: -8, child: _chair()),
+        Positioned(bottom: -8, child: _chair()),
 
         Container(
           width: size,
@@ -617,10 +509,7 @@ Widget _buildFloorPlan() {
           decoration: BoxDecoration(
             color: Colors.white,
             shape: BoxShape.circle,
-            border: Border.all(
-              color: const Color(0xFF334155),
-              width: 2,
-            ),
+            border: Border.all(color: const Color(0xFF334155), width: 2),
             boxShadow: const [
               BoxShadow(
                 color: Color(0x18000000),
@@ -653,18 +542,12 @@ Widget _buildFloorPlan() {
       decoration: BoxDecoration(
         color: const Color(0xFF94A3B8),
         shape: BoxShape.circle,
-        border: Border.all(
-          color: const Color(0xFF64748B),
-          width: 1,
-        ),
+        border: Border.all(color: const Color(0xFF64748B), width: 1),
       ),
     );
   }
 
-  Widget _buildWall(
-    dynamic wall,
-    double scale,
-  ) {
+  Widget _buildWall(dynamic wall, double scale) {
     final x = _toDouble(wall['x']);
     final y = _toDouble(wall['y']);
     final rotation = _toDouble(wall['rotation']);
@@ -685,11 +568,7 @@ Widget _buildFloorPlan() {
             gradient: const LinearGradient(
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
-              colors: [
-                Color(0xFF9CA3AF),
-                Color(0xFF6B7280),
-                Color(0xFFB6BDC5),
-              ],
+              colors: [Color(0xFF9CA3AF), Color(0xFF6B7280), Color(0xFFB6BDC5)],
             ),
             boxShadow: const [
               BoxShadow(
@@ -704,16 +583,248 @@ Widget _buildFloorPlan() {
     );
   }
 
-  void _openTable(dynamic table) {
+  Future<void> _createOrder(dynamic table) async {
+    final tableId = table['id'];
+
+    if (tableId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No se encontró el ID de la mesa.')),
+      );
+
+      return;
+    }
+
+    try {
+      final result = await _apiService.createOrder(
+        tableId: int.parse(tableId.toString()),
+      );
+
+      if (!mounted) return;
+
+      if (result['order'] != null) {
+        final order = result['order'];
+
+        final orderId = int.parse(order['id'].toString());
+
+        final tableId = int.parse(table['id'].toString());
+
+        final tableName = table['name'] ?? 'Mesa';
+
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => OrderScreen(
+              orderId: orderId,
+              tableId: tableId,
+              tableName: tableName,
+            ),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result['message'] ?? 'No fue posible crear la orden.',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error al crear la orden: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+
+      print('ERROR CREANDO ORDEN: $e');
+    }
+
+    Future<void> _createOrder(dynamic table) async {
+      final tableId = table['id'];
+
+      if (tableId == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se encontró el ID de la mesa.'),
+            backgroundColor: Colors.red,
+          ),
+        );
+
+        return;
+      }
+
+      try {
+        final result = await _apiService.createOrder(
+          tableId: int.parse(tableId.toString()),
+        );
+
+        if (!mounted) return;
+
+        if (result['order'] != null) {
+          final order = result['order'];
+
+          final orderId = int.parse(order['id'].toString());
+
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => OrderScreen(
+                orderId: orderId,
+                tableId: int.parse(tableId.toString()),
+                tableName: table['name'] ?? 'Mesa',
+              ),
+            ),
+          );
+
+          return;
+        }
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result['message'] ?? 'No fue posible crear la orden.',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      } catch (e) {
+        if (!mounted) return;
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Error al crear la orden: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+
+        print('ERROR CREANDO ORDEN: $e');
+      }
+    }
+  }
+
+  Future<void> _openOrCreateOrder(dynamic table) async {
+    final tableId = table['id'];
+
+    if (tableId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No se encontró el ID de la mesa.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+
+      return;
+    }
+
+    try {
+      final result = await _apiService.createOrder(
+        tableId: int.parse(tableId.toString()),
+      );
+
+      if (!mounted) return;
+
+      if (result['order'] != null) {
+        final order = result['order'];
+
+        final orderId = int.parse(order['id'].toString());
+
+        final tableIdValue = int.parse(tableId.toString());
+
+        final tableName = table['name'] ?? 'Mesa';
+
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => OrderScreen(
+              orderId: orderId,
+              tableId: tableIdValue,
+              tableName: tableName,
+            ),
+          ),
+        );
+
+        return;
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result['message'] ?? 'No fue posible abrir la orden.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error al abrir la orden: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+
+      print('ERROR ABRIENDO ORDEN: $e');
+    }
+  }
+
+  double _toDouble(dynamic value) {
+    if (value == null) return 0;
+
+    if (value is num) {
+      return value.toDouble();
+    }
+
+    return double.tryParse(value.toString()) ?? 0;
+  }
+
+  Future<void> _handleTableTap(dynamic table) async {
+    final tableId = table['id'];
+
+    if (tableId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No se encontró el ID de la mesa.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    try {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => OrdersForTableScreen(
+            tableId: int.parse(tableId.toString()),
+            tableName: table['name'] ?? 'Mesa',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No fue posible consultar las órdenes: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+
+      print('ERROR CONSULTANDO ORDENES: $e');
+    }
+  }
+
+  void _showCreateOrderDialog(dynamic table) {
     final name = table['name'] ?? 'Mesa';
 
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.white,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(24),
-        ),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (context) {
         return SafeArea(
@@ -733,13 +844,21 @@ Widget _buildFloorPlan() {
 
                 const SizedBox(height: 24),
 
-                const Icon(
-                  Icons.table_restaurant_rounded,
-                  size: 42,
-                  color: Color(0xFFF97316),
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFEDD5),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: const Icon(
+                    Icons.table_restaurant_rounded,
+                    size: 34,
+                    color: Color(0xFFF97316),
+                  ),
                 ),
 
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
 
                 Text(
                   name,
@@ -753,10 +872,7 @@ Widget _buildFloorPlan() {
 
                 const Text(
                   'Mesa disponible',
-                  style: TextStyle(
-                    color: Color(0xFF64748B),
-                    fontSize: 15,
-                  ),
+                  style: TextStyle(color: Color(0xFF64748B), fontSize: 15),
                 ),
 
                 const SizedBox(height: 24),
@@ -765,19 +881,14 @@ Widget _buildFloorPlan() {
                   width: double.infinity,
                   height: 52,
                   child: ElevatedButton.icon(
-                    onPressed: () {
+                    onPressed: () async {
                       Navigator.pop(context);
 
-                      // Aquí posteriormente:
-                      // Navigator.push(...)
-                      //
-                      // para abrir la orden de la mesa.
+                      await _createOrder(table);
                     },
-                    icon: const Icon(
-                      Icons.add_shopping_cart_rounded,
-                    ),
+                    icon: const Icon(Icons.add_shopping_cart_rounded),
                     label: const Text(
-                      'Nueva orden',
+                      'Crear orden',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
@@ -801,18 +912,7 @@ Widget _buildFloorPlan() {
       },
     );
   }
-
-  double _toDouble(dynamic value) {
-    if (value == null) return 0;
-
-    if (value is num) {
-      return value.toDouble();
-    }
-
-    return double.tryParse(value.toString()) ?? 0;
-  }
 }
-
 
 // ============================================================
 // FONDO DEL PLANO
@@ -821,9 +921,7 @@ Widget _buildFloorPlan() {
 class FloorGridPainter extends CustomPainter {
   final double scale;
 
-  FloorGridPainter({
-    required this.scale,
-  });
+  FloorGridPainter({required this.scale});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -836,19 +934,11 @@ class FloorGridPainter extends CustomPainter {
     if (gridSize < 8) return;
 
     for (double x = 0; x <= size.width; x += gridSize) {
-      canvas.drawLine(
-        Offset(x, 0),
-        Offset(x, size.height),
-        paint,
-      );
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
     }
 
     for (double y = 0; y <= size.height; y += gridSize) {
-      canvas.drawLine(
-        Offset(0, y),
-        Offset(size.width, y),
-        paint,
-      );
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
     }
   }
 

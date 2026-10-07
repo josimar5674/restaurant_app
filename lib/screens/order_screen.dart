@@ -1,0 +1,811 @@
+import 'package:flutter/material.dart';
+import '../services/api_service.dart';
+import 'catalog_screen.dart';
+import 'product_configurator_screen.dart';
+
+class OrderScreen extends StatefulWidget {
+  final int orderId;
+  final int tableId;
+  final String tableName;
+
+  const OrderScreen({
+    super.key,
+    required this.orderId,
+    required this.tableId,
+    required this.tableName,
+  });
+
+  @override
+  State<OrderScreen> createState() => _OrderScreenState();
+}
+
+class _OrderScreenState extends State<OrderScreen> {
+  final ApiService _apiService = ApiService();
+
+  bool _loading = true;
+  String? _error;
+
+  Map<String, dynamic>? _order;
+  double _sendProgress = 0;
+  bool _sendingToKitchen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOrder();
+  }
+
+  Future<void> _loadOrder() async {
+    try {
+      final result = await _apiService.getOrder(orderId: widget.orderId);
+
+      if (!mounted) return;
+
+      setState(() {
+        _order = result['order'];
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  void _updateSendProgress(DragUpdateDetails details, double maxWidth) {
+    if (_sendingToKitchen) {
+      return;
+    }
+
+    setState(() {
+      _sendProgress += details.delta.dx / maxWidth;
+
+      _sendProgress = _sendProgress.clamp(0.0, 1.0);
+    });
+  }
+
+  void _cancelSendProgress() {
+    if (_sendingToKitchen) {
+      return;
+    }
+
+    setState(() {
+      _sendProgress = 0;
+    });
+  }
+
+  Future<void> _sendToKitchen() async {
+    if (_sendingToKitchen) return;
+
+    setState(() {
+      _sendingToKitchen = true;
+      _sendProgress = 1;
+    });
+
+    try {
+      await _apiService.sendOrderToKitchen(orderId: widget.orderId);
+
+      if (!mounted) return;
+
+      // Mostramos la confirmación verde durante 1 segundo.
+      setState(() {
+        _sendingToKitchen = false;
+        _sendProgress = 1;
+        _order?['status'] = 'sent';
+      });
+
+      await Future.delayed(const Duration(seconds: 1));
+
+      if (!mounted) return;
+
+      // Regresamos a la lista de órdenes indicando
+      // que hubo un cambio para que se actualice.
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _sendingToKitchen = false;
+        _sendProgress = 0;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No fue posible enviar la orden: $e')),
+      );
+    }
+  }
+
+  Widget _buildSendToKitchenSlider() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        const knobSize = 54.0;
+
+        final availableWidth = width - knobSize;
+
+        return Container(
+          height: 62,
+          decoration: BoxDecoration(
+            color: const Color(0xFFF97316),
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Stack(
+            children: [
+              const Center(
+                child: Text(
+                  'Desliza para enviar a cocina',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+
+              Positioned(
+                left: _sendProgress * availableWidth + 4,
+                top: 4,
+                child: GestureDetector(
+                  onHorizontalDragUpdate: (details) {
+                    _updateSendProgress(details, availableWidth);
+                  },
+                  onHorizontalDragEnd: (_) {
+                    if (_sendProgress >= 0.85) {
+                      _sendToKitchen();
+                    } else {
+                      _cancelSendProgress();
+                    }
+                  },
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    width: knobSize,
+                    height: knobSize,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(15),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x33000000),
+                          blurRadius: 8,
+                          offset: Offset(0, 3),
+                        ),
+                      ],
+                    ),
+                    child: _sendingToKitchen
+                        ? const Padding(
+                            padding: EdgeInsets.all(15),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: Color(0xFFF97316),
+                            ),
+                          )
+                        : const Icon(
+                            Icons.double_arrow_rounded,
+                            color: Color(0xFFF97316),
+                          ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openCatalog() async {
+    final added = await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CatalogScreen(
+          orderId: widget.orderId,
+          tableId: widget.tableId,
+          tableName: widget.tableName,
+        ),
+      ),
+    );
+
+    if (added == true && mounted) {
+      await _loadOrder();
+    }
+  }
+
+  Future<void> _editOrderItem(dynamic item) async {
+    try {
+      final productId = int.parse(item['product_id'].toString());
+
+      final product = await _apiService.getProduct(productId);
+
+      if (!mounted) return;
+
+      final updated = await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ProductConfiguratorScreen(
+            product: product,
+            orderId: widget.orderId,
+            tableId: widget.tableId,
+            tableName: widget.tableName,
+            orderItemId: int.parse(item['id'].toString()),
+            orderItem: item,
+          ),
+        ),
+      );
+
+      if (updated == true && mounted) {
+        await _loadOrder();
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No fue posible editar el producto: $e')),
+      );
+    }
+  }
+
+  Future<void> _deleteOrderItem(dynamic item) async {
+    final productName = item['product_name']?.toString() ?? 'este producto';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: const Text('Eliminar producto'),
+          content: Text('¿Deseas eliminar "$productName" de la orden?'),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context, false);
+              },
+              child: const Text('Cancelar'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(context, true);
+              },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.red,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Eliminar'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true) {
+      return;
+    }
+
+    try {
+      await _apiService.deleteOrderItem(
+        orderId: widget.orderId,
+        itemId: int.parse(item['id'].toString()),
+      );
+
+      if (!mounted) return;
+
+      await _loadOrder();
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Producto eliminado correctamente.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No fue posible eliminar el producto: $e')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = (_order?['items'] as List?) ?? [];
+
+    final subtotal =
+        double.tryParse(_order?['subtotal']?.toString() ?? '0') ?? 0;
+
+    final tax = double.tryParse(_order?['tax']?.toString() ?? '0') ?? 0;
+
+    final total = double.tryParse(_order?['total']?.toString() ?? '0') ?? 0;
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF6F7F9),
+
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        elevation: 0,
+        surfaceTintColor: Colors.white,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF334155)),
+          onPressed: () {
+            Navigator.pop(context);
+          },
+        ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.tableName,
+              style: const TextStyle(
+                color: Color(0xFF0F172A),
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              'Orden #${widget.orderId}',
+              style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+            ),
+          ],
+        ),
+      ),
+
+      body: Column(
+        children: [
+          // ============================================
+          // INFORMACIÓN DE LA ORDEN
+          // ============================================
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(20),
+            color: Colors.white,
+            child: Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFEDD5),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(
+                    Icons.table_restaurant_rounded,
+                    color: Color(0xFFF97316),
+                  ),
+                ),
+
+                const SizedBox(width: 14),
+
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Mesa',
+                      style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
+                    ),
+                    Text(
+                      widget.tableName,
+                      style: const TextStyle(
+                        color: Color(0xFF0F172A),
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+
+                const Spacer(),
+
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDCFCE7),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'ABIERTA',
+                    style: TextStyle(
+                      color: Color(0xFF15803D),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // ============================================
+          // PRODUCTOS
+          // ============================================
+          Expanded(
+            child: _loading
+                ? const Center(
+                    child: CircularProgressIndicator(color: Color(0xFFF97316)),
+                  )
+                : _error != null
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.cloud_off_rounded,
+                          size: 50,
+                          color: Colors.redAccent,
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'No se pudo cargar la orden',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        ElevatedButton(
+                          onPressed: () {
+                            setState(() {
+                              _loading = true;
+                              _error = null;
+                            });
+
+                            _loadOrder();
+                          },
+                          child: const Text('Reintentar'),
+                        ),
+                      ],
+                    ),
+                  )
+                : items.isEmpty
+                ? _buildEmptyOrder()
+                : ListView.separated(
+                    padding: const EdgeInsets.all(20),
+                    itemCount: _order?['status'] == 'open'
+                        ? items.length + 1
+                        : items.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    itemBuilder: (context, index) {
+                      if (index == items.length) {
+                        if (_order?['status'] != 'open') {
+                          return const SizedBox.shrink();
+                        }
+
+                        return _buildAddProductButton();
+                      }
+
+                      return _buildOrderItem(items[index]);
+                    },
+                  ),
+          ),
+
+          // ============================================
+          // RESUMEN
+          // ============================================
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(top: BorderSide(color: Color(0xFFE5E7EB))),
+            ),
+            child: Column(
+              children: [
+                _summaryRow('Subtotal', 'L ${subtotal.toStringAsFixed(2)}'),
+
+                const SizedBox(height: 8),
+
+                _summaryRow('Impuestos', 'L ${tax.toStringAsFixed(2)}'),
+
+                const Divider(height: 24),
+
+                _summaryRow(
+                  'Total',
+                  'L ${total.toStringAsFixed(2)}',
+                  total: true,
+                ),
+
+                const SizedBox(height: 16),
+
+                _order?['status'] == 'sent'
+                    ? _buildSentToKitchenStatus()
+                    : _buildSendToKitchenSlider(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSentToKitchenStatus() {
+    return Container(
+      width: double.infinity,
+      height: 62,
+      decoration: BoxDecoration(
+        color: const Color(0xFFDCFCE7),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFF86EFAC)),
+      ),
+      child: const Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.check_circle_rounded, color: Color(0xFF16A34A), size: 24),
+          SizedBox(width: 10),
+          Text(
+            'Orden enviada a cocina',
+            style: TextStyle(
+              color: Color(0xFF15803D),
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyOrder() {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 80,
+            height: 80,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x10000000),
+                  blurRadius: 15,
+                  offset: Offset(0, 5),
+                ),
+              ],
+            ),
+            child: const Icon(
+              Icons.restaurant_menu_rounded,
+              size: 38,
+              color: Color(0xFFF97316),
+            ),
+          ),
+
+          const SizedBox(height: 18),
+
+          const Text(
+            'Orden vacía',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF0F172A),
+            ),
+          ),
+
+          const SizedBox(height: 6),
+
+          const Text(
+            'Agrega productos para comenzar.',
+            style: TextStyle(color: Color(0xFF64748B), fontSize: 14),
+          ),
+          const SizedBox(height: 24),
+
+          _buildAddProductButton(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAddProductButton() {
+    return Center(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: _openCatalog,
+          child: Container(
+            width: 68,
+            height: 68,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFEDD5),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: const Color(0xFFF97316), width: 2),
+            ),
+            child: const Icon(
+              Icons.add_rounded,
+              size: 38,
+              color: Color(0xFFF97316),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildOrderItem(dynamic item) {
+    final productName = item['product_name']?.toString() ?? 'Producto';
+
+    final variantName = item['variant_name']?.toString();
+
+    final quantity = double.tryParse(item['quantity']?.toString() ?? '1') ?? 1;
+
+    final itemTotal = double.tryParse(item['total']?.toString() ?? '0') ?? 0;
+
+    final modifiers = (item['modifiers'] as List?) ?? [];
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFEDD5),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(
+                  Icons.restaurant_rounded,
+                  color: Color(0xFFF97316),
+                ),
+              ),
+
+              const SizedBox(width: 12),
+
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      productName,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF0F172A),
+                      ),
+                    ),
+
+                    if (variantName != null && variantName.isNotEmpty)
+                      Text(
+                        variantName,
+                        style: const TextStyle(
+                          color: Color(0xFF64748B),
+                          fontSize: 13,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+
+              if (_order?['status'] == 'open')
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Editar',
+                      onPressed: () => _editOrderItem(item),
+                      icon: const Icon(
+                        Icons.edit_rounded,
+                        size: 20,
+                        color: Color(0xFFF97316),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Eliminar',
+                      onPressed: () => _deleteOrderItem(item),
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        size: 20,
+                        color: Color(0xFFDC2626),
+                      ),
+                    ),
+                  ],
+                ),
+              const SizedBox(width: 8),
+
+              Text(
+                'L ${itemTotal.toStringAsFixed(2)}',
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ],
+          ),
+
+          if (modifiers.isNotEmpty) ...[
+            const SizedBox(height: 14),
+
+            const Divider(),
+
+            const SizedBox(height: 8),
+
+            ...modifiers.map((modifier) {
+              final name = modifier['modifier_name']?.toString() ?? '';
+
+              final modifierTotal =
+                  double.tryParse(modifier['total']?.toString() ?? '0') ?? 0;
+
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.add_rounded,
+                      size: 16,
+                      color: Color(0xFF94A3B8),
+                    ),
+
+                    const SizedBox(width: 6),
+
+                    Expanded(
+                      child: Text(
+                        name,
+                        style: const TextStyle(
+                          color: Color(0xFF64748B),
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+
+                    Text(
+                      'L ${modifierTotal.toStringAsFixed(2)}',
+                      style: const TextStyle(
+                        color: Color(0xFF64748B),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+
+          const SizedBox(height: 10),
+
+          Text(
+            'Cantidad: ${quantity.toStringAsFixed(quantity % 1 == 0 ? 0 : 2)}',
+            style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryRow(String label, String value, {bool total = false}) {
+    return Row(
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: total ? 17 : 14,
+            fontWeight: total ? FontWeight.w800 : FontWeight.w500,
+            color: total ? const Color(0xFF0F172A) : const Color(0xFF64748B),
+          ),
+        ),
+
+        const Spacer(),
+
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: total ? 20 : 14,
+            fontWeight: total ? FontWeight.w800 : FontWeight.w600,
+            color: const Color(0xFF0F172A),
+          ),
+        ),
+      ],
+    );
+  }
+}
