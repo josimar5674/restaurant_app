@@ -7,15 +7,11 @@ class FloorPlanService {
   Future<Map<String, dynamic>> getFloorPlan() async {
     final response = await http.get(
       Uri.parse('$baseUrl/floor-plan'),
-      headers: {
-        'Accept': 'application/json',
-      },
+      headers: {'Accept': 'application/json'},
     );
 
     if (response.statusCode != 200) {
-      throw Exception(
-        'No fue posible cargar el plano: ${response.statusCode}',
-      );
+      throw Exception('No fue posible cargar el plano: ${response.statusCode}');
     }
 
     return jsonDecode(response.body);

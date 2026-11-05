@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../services/device_service.dart';
 import 'pin_login_screen.dart';
+import 'package:flutter/foundation.dart';
 
 class DeviceSetupScreen extends StatefulWidget {
   const DeviceSetupScreen({super.key});
@@ -42,25 +43,22 @@ class _DeviceSetupScreenState extends State<DeviceSetupScreen> {
       if (!mounted) return;
 
       if (registered) {
-          Navigator.pushReplacement(
-
-    context,
-
-    MaterialPageRoute(
-
-      builder: (_) => const PinLoginScreen(),
-
-    ),
-
-  );
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => const PinLoginScreen()),
+        );
       } else {
         setState(() {
           _errorMessage = 'No fue posible registrar el dispositivo.';
         });
       }
     } catch (e) {
+      debugPrint('Error registrando dispositivo: $e');
+
+      if (!mounted) return;
+
       setState(() {
-        _errorMessage = 'No se pudo conectar con el servidor.';
+        _errorMessage = 'Error de conexión: $e';
       });
     } finally {
       if (mounted) {
@@ -92,10 +90,7 @@ class _DeviceSetupScreenState extends State<DeviceSetupScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const Icon(
-                      Icons.restaurant,
-                      size: 80,
-                    ),
+                    const Icon(Icons.restaurant, size: 80),
 
                     const SizedBox(height: 24),
 
@@ -162,9 +157,7 @@ class _DeviceSetupScreenState extends State<DeviceSetupScreen> {
                         child: Text(
                           _errorMessage!,
                           textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: Colors.red,
-                          ),
+                          style: const TextStyle(color: Colors.red),
                         ),
                       ),
 

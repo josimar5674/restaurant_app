@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import 'catalog_screen.dart';
 import 'product_configurator_screen.dart';
+import 'dart:async';
 
 class OrderScreen extends StatefulWidget {
   final int orderId;
@@ -28,11 +29,24 @@ class _OrderScreenState extends State<OrderScreen> {
   Map<String, dynamic>? _order;
   double _sendProgress = 0;
   bool _sendingToKitchen = false;
+  Timer? _kitchenTimer;
+
+  DateTime _currentTime = DateTime.now();
+
+  final Set<int> _receivingItems = {};
 
   @override
   void initState() {
     super.initState();
     _loadOrder();
+
+    _kitchenTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _currentTime = DateTime.now();
+      });
+    });
   }
 
   Future<void> _loadOrder() async {
@@ -53,6 +67,43 @@ class _OrderScreenState extends State<OrderScreen> {
         _loading = false;
       });
     }
+  }
+
+  Duration? _getKitchenDuration(dynamic item) {
+    final sentAtValue = item['sent_to_kitchen_at']?.toString();
+
+    if (sentAtValue == null || sentAtValue.isEmpty) {
+      return null;
+    }
+
+    final sentAt = DateTime.tryParse(sentAtValue)?.toLocal();
+
+    if (sentAt == null) {
+      return null;
+    }
+
+    final receivedAtValue = item['received_at']?.toString();
+
+    final receivedAt = receivedAtValue == null
+        ? null
+        : DateTime.tryParse(receivedAtValue)?.toLocal();
+
+    final endTime = receivedAt ?? _currentTime;
+
+    final difference = endTime.difference(sentAt);
+
+    return difference.isNegative ? Duration.zero : difference;
+  }
+
+  String _formatKitchenDuration(Duration duration) {
+    if (duration.inMinutes >= 60) {
+      return '60+';
+    }
+
+    final minutes = duration.inMinutes.toString().padLeft(2, '0');
+    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+
+    return '$minutes:$seconds';
   }
 
   void _updateSendProgress(DragUpdateDetails details, double maxWidth) {
@@ -77,7 +128,64 @@ class _OrderScreenState extends State<OrderScreen> {
     });
   }
 
+  Future<void> _markItemReceived(dynamic item) async {
+    final itemId = int.tryParse(item['id'].toString());
+
+    if (itemId == null || _receivingItems.contains(itemId)) {
+      return;
+    }
+
+    setState(() {
+      _receivingItems.add(itemId);
+    });
+
+    try {
+      await _apiService.markItemReceived(
+        orderId: widget.orderId,
+        itemId: itemId,
+      );
+
+      if (!mounted) return;
+
+      await _loadOrder();
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${item['product_name'] ?? 'Platillo'} marcado como recibido.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No fue posible recibir el platillo: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _receivingItems.remove(itemId);
+        });
+      }
+    }
+  }
+
   Future<void> _sendToKitchen() async {
+    final items = (_order?['items'] as List?) ?? [];
+
+    if (items.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Agrega al menos un producto antes de enviar a cocina.',
+          ),
+        ),
+      );
+      return;
+    }
     if (_sendingToKitchen) return;
 
     setState(() {
@@ -194,6 +302,12 @@ class _OrderScreenState extends State<OrderScreen> {
         );
       },
     );
+  }
+
+  @override
+  void dispose() {
+    _kitchenTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _openCatalog() async {
@@ -510,6 +624,8 @@ class _OrderScreenState extends State<OrderScreen> {
 
                 _order?['status'] == 'sent'
                     ? _buildSentToKitchenStatus()
+                    : items.isEmpty
+                    ? _buildDisabledSendToKitchen()
                     : _buildSendToKitchenSlider(),
               ],
             ),
@@ -539,6 +655,32 @@ class _OrderScreenState extends State<OrderScreen> {
               color: Color(0xFF15803D),
               fontSize: 15,
               fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDisabledSendToKitchen() {
+    return Container(
+      width: double.infinity,
+      height: 62,
+      decoration: BoxDecoration(
+        color: const Color(0xFFE5E7EB),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: const Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.lock_outline_rounded, color: Color(0xFF64748B), size: 22),
+          SizedBox(width: 10),
+          Text(
+            'Agrega productos para enviar a cocina',
+            style: TextStyle(
+              color: Color(0xFF64748B),
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
             ),
           ),
         ],
@@ -776,8 +918,122 @@ class _OrderScreenState extends State<OrderScreen> {
 
           Text(
             'Cantidad: ${quantity.toStringAsFixed(quantity % 1 == 0 ? 0 : 2)}',
+
             style: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
           ),
+          if (_order?['status'] == 'sent' &&
+              item['sent_to_kitchen_at'] != null) ...[
+            const SizedBox(height: 14),
+
+            Builder(
+              builder: (context) {
+                final received = item['received_at'] != null;
+                final duration = _getKitchenDuration(item);
+                final itemId = int.tryParse(item['id'].toString());
+                final isReceiving =
+                    itemId != null && _receivingItems.contains(itemId);
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          received
+                              ? Icons.check_circle_rounded
+                              : Icons.timer_outlined,
+                          color: received
+                              ? const Color(0xFF16A34A)
+                              : const Color(0xFFF97316),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            received ? 'PLATILLO RECIBIDO' : 'EN COCINA',
+                            style: TextStyle(
+                              color: received
+                                  ? const Color(0xFF15803D)
+                                  : const Color(0xFFEA580C),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        if (duration != null)
+                          Text(
+                            _formatKitchenDuration(duration),
+                            style: const TextStyle(
+                              color: Color(0xFF0F172A),
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 12),
+
+                    if (received)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFDCFCE7),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              Icons.check_circle_rounded,
+                              color: Color(0xFF15803D),
+                            ),
+                            SizedBox(width: 8),
+                            Text(
+                              'Recibido correctamente',
+                              style: TextStyle(
+                                color: Color(0xFF15803D),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else
+                      SizedBox(
+                        width: double.infinity,
+                        child: ElevatedButton.icon(
+                          onPressed: isReceiving
+                              ? null
+                              : () => _markItemReceived(item),
+                          icon: isReceiving
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.check_rounded),
+                          label: const Text('Marcar como recibido'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF16A34A),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+          ],
         ],
       ),
     );

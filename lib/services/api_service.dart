@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:flutter/foundation.dart';
 
 class ApiService {
   static const String baseUrl = 'http://10.0.2.2:8000/api';
@@ -41,6 +42,9 @@ class ApiService {
         'name': name,
       }),
     );
+
+    debugPrint('Registro dispositivo: ${response.statusCode}');
+    debugPrint('Respuesta servidor: ${response.body}');
 
     if (response.statusCode == 200) {
       return true;
@@ -271,5 +275,159 @@ class ApiService {
     throw Exception(
       data['message'] ?? 'No fue posible enviar la orden a cocina.',
     );
+  }
+
+  Future<Map<String, dynamic>> markItemReceived({
+    required int orderId,
+    required int itemId,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/orders/$orderId/items/$itemId/received'),
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      },
+    );
+
+    final data = jsonDecode(response.body);
+
+    if (response.statusCode == 200) {
+      return data;
+    }
+
+    throw Exception(
+      data['message'] ?? 'No fue posible marcar el platillo como recibido.',
+    );
+  }
+
+  Future<Map<String, dynamic>> getTableCheckout({required int tableId}) async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/tables/$tableId/checkout'),
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      },
+    );
+
+    final data = jsonDecode(response.body);
+
+    if (response.statusCode == 200) {
+      return data['checkout'];
+    }
+
+    throw Exception(data['message'] ?? 'No fue posible consultar la cuenta.');
+  }
+
+  Future<Map<String, dynamic>> createCheckoutAccount({
+    required int tableId,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/tables/$tableId/checkout/accounts'),
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      },
+    );
+
+    final data = jsonDecode(response.body);
+
+    if (response.statusCode == 201) {
+      return data['account'] as Map<String, dynamic>;
+    }
+
+    if (response.statusCode == 422) {
+      throw Exception(
+        data['message'] ??
+            data['errors']?.toString() ??
+            'No hay órdenes pendientes de cobro.',
+      );
+    }
+
+    throw Exception(
+      data['message'] ?? 'No fue posible crear la cuenta de cobro.',
+    );
+  }
+
+  Future<Map<String, dynamic>> getCheckoutAccount({
+    required int accountId,
+    required int tableId,
+  }) async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/checkout-accounts/$accountId?table_id=$tableId'),
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      },
+    );
+
+    final data = jsonDecode(response.body);
+
+    if (response.statusCode == 200) {
+      return data['account'] as Map<String, dynamic>;
+    }
+
+    throw Exception(
+      data['message'] ?? 'No fue posible consultar la cuenta de cobro.',
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getActivePaymentMethods() async {
+    final response = await http.get(
+      Uri.parse('$baseUrl/payment-methods/active'),
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      },
+    );
+
+    final data = jsonDecode(response.body);
+
+    if (response.statusCode == 200) {
+      return List<Map<String, dynamic>>.from(
+        (data['methods'] as List).map(
+          (method) => Map<String, dynamic>.from(method),
+        ),
+      );
+    }
+
+    throw Exception(
+      data['message'] ?? 'No fue posible cargar los métodos de pago.',
+    );
+  }
+
+  Future<Map<String, dynamic>> registerPayments({
+    required int accountId,
+    required List<Map<String, dynamic>> payments,
+  }) async {
+    final response = await http.post(
+      Uri.parse('$baseUrl/checkout-accounts/$accountId/payments'),
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({'payments': payments}),
+    );
+
+    final data = jsonDecode(response.body);
+
+    if (response.statusCode == 200) {
+      return Map<String, dynamic>.from(data);
+    }
+
+    if (response.statusCode == 422) {
+      final errors = data['errors'];
+
+      if (errors is Map && errors.isNotEmpty) {
+        final firstError = errors.values.first;
+
+        if (firstError is List && firstError.isNotEmpty) {
+          throw Exception(firstError.first.toString());
+        }
+      }
+
+      throw Exception(data['message'] ?? 'No se pudieron registrar los pagos.');
+    }
+
+    throw Exception(data['message'] ?? 'Error al registrar los pagos.');
   }
 }

@@ -2,7 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
 import 'order_screen.dart';
-
+import 'dart:async';
+import 'close_table_screen.dart';
 
 class OrdersForTableScreen extends StatefulWidget {
   final int tableId;
@@ -24,11 +25,28 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
   bool _loading = true;
   String? _error;
   List<dynamic> _orders = [];
+  Timer? _kitchenTimer;
+  DateTime _currentTime = DateTime.now();
 
   @override
   void initState() {
     super.initState();
+
     _loadOrders();
+
+    _kitchenTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+
+      setState(() {
+        _currentTime = DateTime.now();
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _kitchenTimer?.cancel();
+    super.dispose();
   }
 
   Future<void> _loadOrders() async {
@@ -121,6 +139,55 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
     }
   }
 
+  Duration? _getKitchenDuration(dynamic order) {
+    final items = (order['items'] as List?) ?? [];
+
+    if (items.isEmpty) return null;
+
+    Duration? longestDuration;
+
+    for (final item in items) {
+      final sentAtValue = item['sent_to_kitchen_at']?.toString();
+
+      if (sentAtValue == null || sentAtValue.isEmpty) continue;
+
+      final sentAt = DateTime.tryParse(sentAtValue)?.toLocal();
+
+      if (sentAt == null) continue;
+
+      final receivedAtValue = item['received_at']?.toString();
+
+      final receivedAt = receivedAtValue == null
+          ? null
+          : DateTime.tryParse(receivedAtValue)?.toLocal();
+
+      // Si ya se recibió el platillo, conservamos su tiempo final.
+      final endTime = receivedAt ?? _currentTime;
+      final elapsed = endTime.difference(sentAt);
+
+      final duration = elapsed.isNegative ? Duration.zero : elapsed;
+
+      if (longestDuration == null || duration > longestDuration) {
+        longestDuration = duration;
+      }
+    }
+
+    // Si todos los platillos tienen hora de recepción,
+    // devolvemos el tiempo mayor sin seguir incrementándolo.
+    return longestDuration;
+  }
+
+  String _formatKitchenDuration(Duration duration) {
+    if (duration.inMinutes >= 60) {
+      return '60+';
+    }
+
+    final minutes = duration.inMinutes.toString().padLeft(2, '0');
+    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+
+    return '$minutes:$seconds';
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -130,6 +197,31 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF0F172A),
         elevation: 0,
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: TextButton.icon(
+              onPressed: _orders.isEmpty
+                  ? null
+                  : () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => CloseTableScreen(
+                            tableId: widget.tableId,
+                            tableName: widget.tableName,
+                          ),
+                        ),
+                      );
+                    },
+              icon: const Icon(Icons.point_of_sale_rounded),
+              label: const Text('Cerrar mesa'),
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFEA580C),
+              ),
+            ),
+          ),
+        ],
       ),
       body: _buildBody(),
     );
@@ -221,6 +313,7 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
     final total = double.tryParse(order['total'].toString()) ?? 0;
 
     final editable = status == 'open';
+    final kitchenDuration = _getKitchenDuration(order);
 
     return Material(
       color: Colors.white,
@@ -237,11 +330,13 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
                 height: 52,
                 decoration: BoxDecoration(
                   color: _statusColor(status).withOpacity(.12),
+
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Icon(
                   editable ? Icons.edit_note_rounded : Icons.restaurant_rounded,
                   color: _statusColor(status),
+
                   size: 28,
                 ),
               ),
@@ -260,12 +355,26 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    Text(
-                      _statusLabel(status),
-                      style: TextStyle(
-                        color: _statusColor(status),
-                        fontWeight: FontWeight.w700,
-                      ),
+                    Row(
+                      children: [
+                        Text(
+                          _statusLabel(status),
+                          style: TextStyle(
+                            color: _statusColor(status),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (status == 'sent' && kitchenDuration != null) ...[
+                          const SizedBox(width: 8),
+                          Text(
+                            _formatKitchenDuration(kitchenDuration),
+                            style: const TextStyle(
+                              color: Color(0xFFF97316),
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ],
                 ),
