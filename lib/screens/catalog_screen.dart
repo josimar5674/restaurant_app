@@ -72,15 +72,17 @@ class _CatalogScreenState extends State<CatalogScreen> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(
+      return Scaffold(
         backgroundColor: Color(0xFFF6F7F9),
-        body: Center(child: CircularProgressIndicator()),
+        appBar: _catalogAppBar(),
+        body: const Center(child: CircularProgressIndicator()),
       );
     }
 
     if (_error != null) {
       return Scaffold(
         backgroundColor: const Color(0xFFF6F7F9),
+        appBar: _catalogAppBar(),
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -118,6 +120,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF6F7F9),
+      appBar: _catalogAppBar(),
       body: SafeArea(
         child: Row(
           children: [
@@ -287,6 +290,18 @@ class _CatalogScreenState extends State<CatalogScreen> {
       ),
     );
   }
+
+  AppBar _catalogAppBar() => AppBar(
+    backgroundColor: Colors.white,
+    foregroundColor: const Color(0xFF0F172A),
+    elevation: 0,
+    title: const Text('Agregar productos'),
+    leading: IconButton(
+      tooltip: 'Volver a la orden',
+      icon: const Icon(Icons.arrow_back_rounded),
+      onPressed: () => Navigator.pop(context),
+    ),
+  );
 }
 
 class _ProductCard extends StatelessWidget {

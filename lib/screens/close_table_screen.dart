@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
+import '../services/auth_session.dart';
+import 'clients_screen.dart';
 import 'single_account_screen.dart';
+import 'split_payment_screen.dart';
+import 'separate_products_screen.dart';
 
-class CloseTableScreen extends StatelessWidget {
+class CloseTableScreen extends StatefulWidget {
   final int tableId;
   final String tableName;
 
@@ -12,11 +16,26 @@ class CloseTableScreen extends StatelessWidget {
   });
 
   @override
+  State<CloseTableScreen> createState() => _CloseTableScreenState();
+}
+
+class _CloseTableScreenState extends State<CloseTableScreen> {
+  Map<String, dynamic>? _selectedClient;
+
+  Future<void> _chooseClient() async {
+    final client = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(builder: (_) => const ClientsScreen(selectMode: true)),
+    );
+    if (client != null && mounted) setState(() => _selectedClient = client);
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: Text('Cerrar $tableName'),
+        title: Text('Cerrar ${widget.tableName}'),
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF0F172A),
         elevation: 0,
@@ -38,7 +57,7 @@ class CloseTableScreen extends StatelessWidget {
             const SizedBox(height: 8),
 
             Text(
-              'Mesa: $tableName',
+              'Mesa: ${widget.tableName}',
               style: const TextStyle(fontSize: 15, color: Color(0xFF64748B)),
             ),
 
@@ -62,16 +81,26 @@ class CloseTableScreen extends StatelessWidget {
               description:
                   'Consolidar todos los productos en una cuenta y permitir varios métodos de pago.',
               color: const Color(0xFFF97316),
-              onTap: () {
-                Navigator.push(
+              onTap: () async {
+                final paid = await Navigator.push<bool>(
                   context,
                   MaterialPageRoute(
                     builder: (_) => SingleAccountScreen(
-                      tableId: tableId,
-                      tableName: tableName,
+                      tableId: widget.tableId,
+                      tableName: widget.tableName,
+                      clientId: int.tryParse(
+                        _selectedClient?['id']?.toString() ?? '',
+                      ),
+                      clientName:
+                          _selectedClient?['name']?.toString() ??
+                          'Consumidor final',
                     ),
                   ),
                 );
+
+                if (paid == true && context.mounted) {
+                  Navigator.pop(context, true);
+                }
               },
             ),
 
@@ -84,8 +113,26 @@ class CloseTableScreen extends StatelessWidget {
               description:
                   'Permitir que cada persona pague el importe que desee y distribuir el saldo restante.',
               color: const Color(0xFF2563EB),
-              onTap: () {
-                _showComingSoon(context, 'Dividir en partes');
+              onTap: () async {
+                final paid = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => SplitPaymentScreen(
+                      tableId: widget.tableId,
+                      tableName: widget.tableName,
+                      clientId: int.tryParse(
+                        _selectedClient?['id']?.toString() ?? '',
+                      ),
+                      clientName:
+                          _selectedClient?['name']?.toString() ??
+                          'Consumidor final',
+                    ),
+                  ),
+                );
+
+                if (paid == true && context.mounted) {
+                  Navigator.pop(context, true);
+                }
               },
             ),
 
@@ -98,12 +145,87 @@ class CloseTableScreen extends StatelessWidget {
               description:
                   'Seleccionar productos y cantidades para crear una cuenta individual y dejar el saldo restante en otra.',
               color: const Color(0xFF16A34A),
-              onTap: () {
-                _showComingSoon(context, 'Separar productos');
+              onTap: () async {
+                final paid = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => SeparateProductsScreen(
+                      tableId: widget.tableId,
+                      tableName: widget.tableName,
+                      clientId: int.tryParse(
+                        _selectedClient?['id']?.toString() ?? '',
+                      ),
+                      clientName:
+                          _selectedClient?['name']?.toString() ??
+                          'Consumidor final',
+                    ),
+                  ),
+                );
+
+                if (paid == true && context.mounted) {
+                  Navigator.pop(context, true);
+                }
               },
             ),
+            const SizedBox(height: 22),
+            _buildClientSelector(),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildClientSelector() {
+    final selectedName =
+        _selectedClient?['name']?.toString() ?? 'Consumidor final';
+    final canSelect = AuthSession.hasPermission('clients.view');
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Row(
+        children: [
+          const CircleAvatar(
+            backgroundColor: Color(0xFFFFEDD5),
+            child: Icon(Icons.person_outline_rounded, color: Color(0xFFF97316)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Cliente para la factura',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  selectedName,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (canSelect && _selectedClient != null)
+            IconButton(
+              onPressed: () => setState(() => _selectedClient = null),
+              tooltip: 'Usar Consumidor final',
+              icon: const Icon(Icons.close_rounded),
+            ),
+          if (canSelect)
+            TextButton.icon(
+              onPressed: _chooseClient,
+              icon: const Icon(Icons.search_rounded),
+              label: Text(_selectedClient == null ? 'Seleccionar' : 'Cambiar'),
+            ),
+        ],
       ),
     );
   }

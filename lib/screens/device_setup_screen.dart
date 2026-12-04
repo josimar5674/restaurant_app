@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../services/device_service.dart';
 import 'pin_login_screen.dart';
-import 'package:flutter/foundation.dart';
 
 class DeviceSetupScreen extends StatefulWidget {
   const DeviceSetupScreen({super.key});
@@ -31,13 +30,15 @@ class _DeviceSetupScreenState extends State<DeviceSetupScreen> {
     });
 
     try {
-      final deviceId = await DeviceService().getDeviceId();
+      final deviceService = DeviceService();
+      final deviceId = await deviceService.getDeviceId();
+      final deviceName = await deviceService.getDeviceName();
 
       final registered = await ApiService().registerDevice(
         deviceId: deviceId,
         email: _emailController.text.trim(),
         password: _passwordController.text,
-        name: 'Tablet Meseros',
+        name: deviceName ?? 'Dispositivo Android',
       );
 
       if (!mounted) return;

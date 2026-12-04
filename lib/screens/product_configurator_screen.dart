@@ -27,6 +27,7 @@ class ProductConfiguratorScreen extends StatefulWidget {
 class _ProductConfiguratorScreenState extends State<ProductConfiguratorScreen> {
   int _quantity = 1;
   int? _selectedVariantId;
+  final TextEditingController _notesController = TextEditingController();
 
   double _unitPrice = 0;
   double get _taxRate {
@@ -75,6 +76,8 @@ class _ProductConfiguratorScreenState extends State<ProductConfiguratorScreen> {
 
   void _loadExistingItem() {
     final item = widget.orderItem;
+
+    _notesController.text = item['notes']?.toString() ?? '';
 
     _quantity = int.tryParse(item['quantity']?.toString() ?? '1') ?? 1;
 
@@ -157,6 +160,12 @@ class _ProductConfiguratorScreenState extends State<ProductConfiguratorScreen> {
 
   double get _total {
     return _finalUnitPrice * _quantity;
+  }
+
+  @override
+  void dispose() {
+    _notesController.dispose();
+    super.dispose();
   }
 
   @override
@@ -374,6 +383,37 @@ class _ProductConfiguratorScreenState extends State<ProductConfiguratorScreen> {
                         ),
                       ],
                     ),
+                  ),
+
+                  const SizedBox(height: 28),
+                  const Text(
+                    'Comentario para cocina',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _notesController,
+                    minLines: 2,
+                    maxLines: 4,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: InputDecoration(
+                      hintText: 'Ej. Carne en término medio, sin cebolla',
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Opcional. Se imprimirá en la comanda de preparación.',
+                    style: TextStyle(color: Color(0xFF64748B), fontSize: 12),
                   ),
                 ],
               ),
@@ -695,6 +735,9 @@ class _ProductConfiguratorScreenState extends State<ProductConfiguratorScreen> {
           variantId: _selectedVariantId!,
           quantity: _quantity.toDouble(),
           modifiers: selectedModifiers,
+          notes: _notesController.text.trim().isEmpty
+              ? null
+              : _notesController.text.trim(),
         );
       } else {
         await apiService.updateOrderItem(
@@ -703,6 +746,9 @@ class _ProductConfiguratorScreenState extends State<ProductConfiguratorScreen> {
           variantId: _selectedVariantId!,
           quantity: _quantity.toDouble(),
           modifiers: selectedModifiers,
+          notes: _notesController.text.trim().isEmpty
+              ? null
+              : _notesController.text.trim(),
         );
       }
 

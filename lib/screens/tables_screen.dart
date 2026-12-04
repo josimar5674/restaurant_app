@@ -1,9 +1,14 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../services/floor_plan_service.dart';
 import '../services/api_service.dart';
+import '../services/auth_session.dart';
 import 'order_screen.dart';
 import 'orders_for_table_screen.dart';
+import 'pin_login_screen.dart';
+import 'clients_screen.dart';
+import 'cash_register_screen.dart';
 
 class TablesScreen extends StatefulWidget {
   const TablesScreen({super.key});
@@ -17,33 +22,143 @@ class _TablesScreenState extends State<TablesScreen> {
   final ApiService _apiService = ApiService();
   final TransformationController _floorPlanController =
       TransformationController();
+  Timer? _kitchenTimer;
   bool _loading = true;
+  bool _loggingOut = false;
   String? _error;
 
   List<dynamic> _areas = [];
+  Set<String> _occupiedTableIds = {};
+  Map<String, DateTime> _kitchenPendingSince = {};
+  Map<String, String> _tableWaiters = {};
   int _selectedAreaIndex = 0;
+
+  bool get _canAccessCash =>
+      AuthSession.hasPermission('pos.cash.view') ||
+      AuthSession.hasPermission('pos.cash.entry') ||
+      AuthSession.hasPermission('pos.cash.exit') ||
+      AuthSession.hasPermission('pos.cash.close_x') ||
+      AuthSession.hasPermission('pos.cash.close_z');
+
+  Future<void> _openCashRegister() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => const CashRegisterScreen()),
+    );
+  }
 
   @override
   void initState() {
     super.initState();
     _loadFloorPlan();
+    _kitchenTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) _loadFloorPlan(silent: true);
+    });
   }
 
-  Future<void> _loadFloorPlan() async {
+  @override
+  void dispose() {
+    _kitchenTimer?.cancel();
+    _floorPlanController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _confirmLogout() async {
+    final shouldLogout = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Cerrar sesión'),
+        content: const Text(
+          'Se cerrará la sesión de este usuario. El dispositivo seguirá '
+          'autorizado y podrás volver a entrar con tu PIN.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Cerrar sesión'),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldLogout == true) await _logout();
+  }
+
+  Future<void> _logout() async {
+    if (_loggingOut) return;
+    setState(() => _loggingOut = true);
+
+    // Revoke the server token when reachable; always clear the local session.
+    try {
+      await _apiService.logout().timeout(const Duration(seconds: 3));
+    } catch (_) {}
+
+    try {
+      await AuthSession.clear();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loggingOut = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No se pudo limpiar la sesión local.')),
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const PinLoginScreen()),
+      (_) => false,
+    );
+  }
+
+  Future<void> _loadFloorPlan({bool silent = false}) async {
     try {
       final result = await _floorPlanService.getFloorPlan();
 
       if (!mounted) return;
 
+      final pendingSince = <String, DateTime>{};
+      final pendingData = result['data']['kitchen_pending_since'];
+      if (pendingData is Map) {
+        for (final entry in pendingData.entries) {
+          final sentAt = DateTime.tryParse(entry.value.toString());
+          if (sentAt != null) {
+            pendingSince[entry.key.toString()] = sentAt.toLocal();
+          }
+        }
+      }
+
+      final waiterData = result['data']['table_waiters'];
+      final tableWaiters = <String, String>{};
+      if (waiterData is Map) {
+        for (final entry in waiterData.entries) {
+          final name = entry.value?.toString().trim() ?? '';
+          if (name.isNotEmpty) tableWaiters[entry.key.toString()] = name;
+        }
+      }
+
       setState(() {
         _areas = result['data']['areas'] ?? [];
+        _occupiedTableIds =
+            ((result['data']['occupied_table_ids'] as List?) ?? [])
+                .map((id) => id.toString())
+                .toSet();
+        _kitchenPendingSince = pendingSince;
+        _tableWaiters = tableWaiters;
         _loading = false;
-        _selectedAreaIndex = 0;
+        _error = null;
+        if (_selectedAreaIndex >= _areas.length) _selectedAreaIndex = 0;
       });
 
       print('Áreas recibidas: ${_areas.length}');
     } catch (e) {
       if (!mounted) return;
+
+      if (silent) return;
 
       setState(() {
         _error = e.toString();
@@ -76,6 +191,16 @@ class _TablesScreenState extends State<TablesScreen> {
 
   List<dynamic> get _walls {
     return _objects.where((object) => object['type'] == 'wall').toList();
+  }
+
+  String _formatKitchenWait(int minutes) {
+    if (minutes < 60) return '${minutes}m';
+
+    final hours = minutes ~/ 60;
+    if (hours < 24) return '${hours}h ${minutes % 60}m';
+
+    final days = hours ~/ 24;
+    return '${days}d ${hours % 24}h';
   }
 
   @override
@@ -141,169 +266,255 @@ class _TablesScreenState extends State<TablesScreen> {
   Widget _buildHeader() {
     final areaName = _selectedArea?['name'] ?? 'Sin área';
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
-      ),
-      child: Row(
-        children: [
-          // Logo / nombre
-          Container(
-            width: 46,
-            height: 46,
-            decoration: BoxDecoration(
-              color: const Color(0xFFF97316),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: const Icon(
-              Icons.restaurant_rounded,
-              color: Colors.white,
-              size: 25,
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 900;
+
+        return Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 12 : 24,
+            vertical: compact ? 12 : 16,
           ),
-
-          const SizedBox(width: 14),
-
-          const Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'TRES PUNTOS',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: 0.5,
-                ),
-              ),
-              Text(
-                'Restaurant POS',
-                style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
-              ),
-            ],
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
           ),
-
-          const SizedBox(width: 40),
-
-          // Selector de área
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<int>(
-                value: _selectedAreaIndex,
-                icon: const Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  color: Color(0xFF475569),
-                ),
-                borderRadius: BorderRadius.circular(14),
-                items: List.generate(_areas.length, (index) {
-                  final area = _areas[index];
-
-                  final objects = (area['objects'] as List?) ?? [];
-
-                  final tables = objects
-                      .where((object) => object['type'] == 'table')
-                      .length;
-
-                  return DropdownMenuItem<int>(
-                    value: index,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+          child: compact
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
                       children: [
-                        const Icon(
-                          Icons.room_rounded,
-                          size: 18,
-                          color: Color(0xFFF97316),
+                        _buildBrand(),
+                        const Spacer(),
+                        if (AuthSession.hasPermission('clients.view'))
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _openClients,
+                            tooltip: 'Clientes',
+                            icon: const Icon(Icons.people_alt_outlined),
+                          ),
+                        if (_canAccessCash)
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _openCashRegister,
+                            tooltip: 'Caja y arqueos',
+                            icon: const Icon(Icons.point_of_sale_rounded),
+                          ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _loadFloorPlan,
+                          tooltip: 'Actualizar',
+                          icon: const Icon(Icons.refresh_rounded),
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${area['name']}  ·  $tables mesas',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _loggingOut ? null : _confirmLogout,
+                          tooltip: 'Cerrar sesión',
+                          icon: const Icon(Icons.logout_rounded),
                         ),
                       ],
                     ),
-                  );
-                }),
-                onChanged: (value) {
-                  if (value == null) return;
+                    const SizedBox(height: 10),
+                    _buildAreaSelector(expand: true),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 16,
+                      runSpacing: 8,
+                      children: [
+                        _buildStatusIndicator(
+                          color: const Color(0xFF22C55E),
+                          label: 'Disponible',
+                        ),
+                        _buildStatusIndicator(
+                          color: const Color(0xFFEF4444),
+                          label: 'Ocupada',
+                        ),
+                      ],
+                    ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    _buildBrand(),
+                    const SizedBox(width: 40),
+                    _buildAreaSelector(),
+                    const Spacer(),
+                    _buildStatusIndicator(
+                      color: const Color(0xFF22C55E),
+                      label: 'Disponible',
+                    ),
+                    const SizedBox(width: 18),
+                    _buildStatusIndicator(
+                      color: const Color(0xFFEF4444),
+                      label: 'Ocupada',
+                    ),
+                    const SizedBox(width: 18),
+                    _buildStatusIndicator(
+                      color: const Color(0xFFF59E0B),
+                      label: 'Por cobrar',
+                    ),
+                    const SizedBox(width: 24),
+                    if (AuthSession.hasPermission('clients.view'))
+                      IconButton(
+                        onPressed: _openClients,
+                        tooltip: 'Clientes',
+                        icon: const Icon(Icons.people_alt_outlined),
+                      ),
+                    if (_canAccessCash)
+                      IconButton(
+                        onPressed: _openCashRegister,
+                        tooltip: 'Caja y arqueos',
+                        icon: const Icon(Icons.point_of_sale_rounded),
+                      ),
+                    IconButton(
+                      onPressed: _loadFloorPlan,
+                      tooltip: 'Actualizar',
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                    IconButton(
+                      onPressed: _loggingOut ? null : _confirmLogout,
+                      tooltip: 'Cerrar sesión',
+                      icon: const Icon(Icons.logout_rounded),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const CircleAvatar(
+                            radius: 16,
+                            backgroundColor: Color(0xFFE2E8F0),
+                            child: Icon(
+                              Icons.person_rounded,
+                              size: 18,
+                              color: Color(0xFF475569),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            areaName,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF334155),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+        );
+      },
+    );
+  }
 
-                  setState(() {
-                    _selectedAreaIndex = value;
-                  });
-                },
+  void _openClients() {
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const ClientsScreen()));
+  }
+
+  Widget _buildBrand() {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Logo / nombre
+        Container(
+          width: 46,
+          height: 46,
+          decoration: BoxDecoration(
+            color: const Color(0xFFF97316),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: const Icon(
+            Icons.restaurant_rounded,
+            color: Colors.white,
+            size: 25,
+          ),
+        ),
+
+        const SizedBox(width: 14),
+
+        const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'TRES PUNTOS',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.5,
               ),
             ),
-          ),
-
-          const Spacer(),
-
-          // Estado disponible
-          _buildStatusIndicator(
-            color: const Color(0xFF22C55E),
-            label: 'Disponible',
-          ),
-
-          const SizedBox(width: 18),
-
-          // Estado ocupada
-          _buildStatusIndicator(
-            color: const Color(0xFFEF4444),
-            label: 'Ocupada',
-          ),
-
-          const SizedBox(width: 18),
-
-          // Estado pago
-          _buildStatusIndicator(
-            color: const Color(0xFFF59E0B),
-            label: 'Por cobrar',
-          ),
-
-          const SizedBox(width: 24),
-
-          IconButton(
-            onPressed: _loadFloorPlan,
-            tooltip: 'Actualizar',
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-
-          const SizedBox(width: 8),
-
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(12),
+            Text(
+              'Restaurant POS',
+              style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
             ),
-            child: Row(
-              children: [
-                const CircleAvatar(
-                  radius: 16,
-                  backgroundColor: Color(0xFFE2E8F0),
-                  child: Icon(
-                    Icons.person_rounded,
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAreaSelector({bool expand = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<int>(
+          value: _selectedAreaIndex,
+          isExpanded: expand,
+          icon: const Icon(
+            Icons.keyboard_arrow_down_rounded,
+            color: Color(0xFF475569),
+          ),
+          borderRadius: BorderRadius.circular(14),
+          items: List.generate(_areas.length, (index) {
+            final area = _areas[index];
+            final objects = (area['objects'] as List?) ?? [];
+            final tables = objects
+                .where((object) => object['type'] == 'table')
+                .length;
+
+            return DropdownMenuItem<int>(
+              value: index,
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.room_rounded,
                     size: 18,
-                    color: Color(0xFF475569),
+                    color: Color(0xFFF97316),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  areaName,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF334155),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      '${area['name']}  ·  $tables mesas',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ),
-        ],
+                ],
+              ),
+            );
+          }),
+          onChanged: (value) {
+            if (value == null) return;
+            setState(() => _selectedAreaIndex = value);
+          },
+        ),
       ),
     );
   }
@@ -421,6 +632,16 @@ class _TablesScreenState extends State<TablesScreen> {
 
     final shape = table['shape'] ?? 'square';
     final name = table['name'] ?? 'Mesa';
+    final isOccupied = _occupiedTableIds.contains(table['id'].toString());
+    final tableId = table['id'].toString();
+    final pendingSince = _kitchenPendingSince[tableId];
+    final waiterName = _tableWaiters[tableId];
+    final kitchenMinutes = pendingSince == null
+        ? null
+        : math.max(0, DateTime.now().difference(pendingSince).inMinutes);
+    final chairColor = isOccupied
+        ? const Color(0xFFEF4444)
+        : const Color(0xFF22C55E);
 
     final width = _toDouble(table['width']) * scale;
     final height = _toDouble(table['height']) * scale;
@@ -430,30 +651,164 @@ class _TablesScreenState extends State<TablesScreen> {
       top: (y * scale) - (height / 2),
       width: width,
       height: height,
-      child: Transform.rotate(
-        angle: rotation * math.pi / 180,
-        child: GestureDetector(
-          onTap: () {
-            _handleTableTap(table);
-          },
-          child: shape == 'round'
-              ? _buildRoundTable(name, width, height)
-              : _buildSquareTable(name, width, height),
-        ),
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: Transform.rotate(
+              angle: rotation * math.pi / 180,
+              child: GestureDetector(
+                onTap: () => _handleTableTap(table),
+                onLongPress: () => _showTableOptions(table),
+                onSecondaryTap: () => _showTableOptions(table),
+                child: shape == 'round'
+                    ? _buildRoundTable(name, width, height, chairColor)
+                    : _buildSquareTable(name, width, height, chairColor),
+              ),
+            ),
+          ),
+          if (waiterName != null ||
+              (isOccupied &&
+                  AuthSession.hasPermission('pos.tables.reassign_waiter')))
+            Positioned(
+              top: -42,
+              right: -48,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap:
+                      isOccupied &&
+                          AuthSession.hasPermission(
+                            'pos.tables.reassign_waiter',
+                          )
+                      ? () => _showTableOptions(table)
+                      : null,
+                  child: Tooltip(
+                    message:
+                        AuthSession.hasPermission('pos.tables.reassign_waiter')
+                        ? 'Opciones de mesa · cambiar mesero'
+                        : 'Mesero: ${waiterName ?? 'Sin asignar'}',
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 120),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFCBD5E1)),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x18000000),
+                            blurRadius: 4,
+                            offset: Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.person_outline_rounded,
+                            size: 11,
+                            color: Color(0xFF475569),
+                          ),
+                          const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              waiterName ?? 'Asignar mesero',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFF334155),
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (AuthSession.hasPermission(
+                            'pos.tables.reassign_waiter',
+                          )) ...[
+                            const SizedBox(width: 3),
+                            const Icon(
+                              Icons.swap_horiz_rounded,
+                              size: 11,
+                              color: Color(0xFF2563EB),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (kitchenMinutes != null)
+            Positioned(
+              top: -20,
+              right: -24,
+              child: IgnorePointer(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF7ED),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFF97316)),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x18000000),
+                        blurRadius: 4,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.timer_outlined,
+                        size: 11,
+                        color: Color(0xFFC2410C),
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        _formatKitchenWait(kitchenMinutes),
+                        style: const TextStyle(
+                          color: Color(0xFFC2410C),
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
 
-  Widget _buildSquareTable(String name, double width, double height) {
+  Widget _buildSquareTable(
+    String name,
+    double width,
+    double height,
+    Color chairColor,
+  ) {
     return Stack(
       clipBehavior: Clip.none,
       alignment: Alignment.center,
       children: [
         // Sillas
-        Positioned(left: -10, child: _chair()),
-        Positioned(right: -10, child: _chair()),
-        Positioned(top: -10, child: _chair()),
-        Positioned(bottom: -10, child: _chair()),
+        Positioned(left: -10, child: _chair(chairColor)),
+        Positioned(right: -10, child: _chair(chairColor)),
+        Positioned(top: -10, child: _chair(chairColor)),
+        Positioned(bottom: -10, child: _chair(chairColor)),
 
         // Mesa
         Container(
@@ -491,17 +846,22 @@ class _TablesScreenState extends State<TablesScreen> {
     );
   }
 
-  Widget _buildRoundTable(String name, double width, double height) {
+  Widget _buildRoundTable(
+    String name,
+    double width,
+    double height,
+    Color chairColor,
+  ) {
     final size = math.min(width, height) * 0.82;
 
     return Stack(
       clipBehavior: Clip.none,
       alignment: Alignment.center,
       children: [
-        Positioned(left: -8, child: _chair()),
-        Positioned(right: -8, child: _chair()),
-        Positioned(top: -8, child: _chair()),
-        Positioned(bottom: -8, child: _chair()),
+        Positioned(left: -8, child: _chair(chairColor)),
+        Positioned(right: -8, child: _chair(chairColor)),
+        Positioned(top: -8, child: _chair(chairColor)),
+        Positioned(bottom: -8, child: _chair(chairColor)),
 
         Container(
           width: size,
@@ -535,14 +895,14 @@ class _TablesScreenState extends State<TablesScreen> {
     );
   }
 
-  Widget _chair() {
+  Widget _chair(Color color) {
     return Container(
       width: 10,
       height: 10,
       decoration: BoxDecoration(
-        color: const Color(0xFF94A3B8),
+        color: color,
         shape: BoxShape.circle,
-        border: Border.all(color: const Color(0xFF64748B), width: 1),
+        border: Border.all(color: color.withValues(alpha: 0.75), width: 1),
       ),
     );
   }
@@ -584,6 +944,8 @@ class _TablesScreenState extends State<TablesScreen> {
   }
 
   Future<void> _createOrder(dynamic table) async {
+    if (!AuthSession.hasPermission('pos.orders.create')) return;
+
     final tableId = table['id'];
 
     if (tableId == null) {
@@ -707,6 +1069,8 @@ class _TablesScreenState extends State<TablesScreen> {
   }
 
   Future<void> _openOrCreateOrder(dynamic table) async {
+    if (!AuthSession.hasPermission('pos.orders.create')) return;
+
     final tableId = table['id'];
 
     if (tableId == null) {
@@ -814,6 +1178,162 @@ class _TablesScreenState extends State<TablesScreen> {
       );
 
       print('ERROR CONSULTANDO ORDENES: $e');
+    }
+  }
+
+  Future<void> _showTableOptions(dynamic table) async {
+    final isOccupied = _occupiedTableIds.contains(table['id'].toString());
+    final canReassign =
+        isOccupied && AuthSession.hasPermission('pos.tables.reassign_waiter');
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFCBD5E1),
+                  borderRadius: BorderRadius.circular(5),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                table['name']?.toString() ?? 'Mesa',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.receipt_long_rounded),
+                title: const Text('Ver órdenes'),
+                onTap: () => Navigator.pop(sheetContext, 'orders'),
+              ),
+              if (canReassign)
+                ListTile(
+                  leading: const Icon(
+                    Icons.swap_horiz_rounded,
+                    color: Color(0xFF2563EB),
+                  ),
+                  title: const Text('Cambiar mesero'),
+                  subtitle: Text(
+                    'Actualmente: ${_tableWaiters[table['id'].toString()] ?? 'Sin asignar'}',
+                  ),
+                  onTap: () => Navigator.pop(sheetContext, 'reassign'),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (!mounted) return;
+    if (action == 'orders') {
+      await _handleTableTap(table);
+    } else if (action == 'reassign') {
+      await _reassignWaiter(table);
+    }
+  }
+
+  Future<void> _reassignWaiter(dynamic table) async {
+    try {
+      final users = await _apiService.getAssignableWaiters();
+      if (!mounted) return;
+      if (users.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No hay usuarios activos disponibles.')),
+        );
+        return;
+      }
+
+      final selected = await showModalBottomSheet<Map<String, dynamic>>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.white,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        builder: (sheetContext) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFCBD5E1),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Asignar mesero · ${table['name'] ?? 'Mesa'}',
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: users.length,
+                    separatorBuilder: (_, _) =>
+                        const Divider(height: 1, indent: 56),
+                    itemBuilder: (_, index) {
+                      final user = users[index];
+                      return ListTile(
+                        leading: const CircleAvatar(
+                          backgroundColor: Color(0xFFEFF6FF),
+                          child: Icon(
+                            Icons.person_rounded,
+                            color: Color(0xFF2563EB),
+                          ),
+                        ),
+                        title: Text(user['name']?.toString() ?? 'Usuario'),
+                        subtitle: user['email']?.toString().isNotEmpty == true
+                            ? Text(user['email'].toString())
+                            : null,
+                        onTap: () => Navigator.pop(sheetContext, user),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (selected == null || !mounted) return;
+
+      await _apiService.reassignTableWaiter(
+        tableId: int.parse(table['id'].toString()),
+        userId: int.parse(selected['id'].toString()),
+      );
+      if (!mounted) return;
+      await _loadFloorPlan();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Mesa asignada a ${selected['name'] ?? 'usuario'}.'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo reasignar la mesa: $error')),
+      );
     }
   }
 

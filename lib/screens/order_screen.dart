@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../services/auth_session.dart';
+import '../services/printer_service.dart';
 import 'catalog_screen.dart';
 import 'product_configurator_screen.dart';
 import 'dart:async';
@@ -22,6 +24,7 @@ class OrderScreen extends StatefulWidget {
 
 class _OrderScreenState extends State<OrderScreen> {
   final ApiService _apiService = ApiService();
+  final PrinterService _printerService = PrinterService();
 
   bool _loading = true;
   String? _error;
@@ -29,11 +32,47 @@ class _OrderScreenState extends State<OrderScreen> {
   Map<String, dynamic>? _order;
   double _sendProgress = 0;
   bool _sendingToKitchen = false;
+  bool _deletingOrder = false;
+  String? _kitchenPrintFeedback;
   Timer? _kitchenTimer;
 
   DateTime _currentTime = DateTime.now();
 
   final Set<int> _receivingItems = {};
+
+  bool get _kitchenPrintsComplete {
+    final items = (_order?['items'] as List?) ?? [];
+    if (items.isEmpty) return false;
+
+    return items.every((rawItem) {
+      if (rawItem is! Map) return false;
+      final jobs = rawItem['kitchen_print_jobs'] as List? ?? [];
+      return jobs.isNotEmpty &&
+          jobs.every((job) => job is Map && job['status'] == 'printed');
+    });
+  }
+
+  List<Map<String, dynamic>> get _pendingKitchenPrintJobs {
+    final pending = <Map<String, dynamic>>[];
+    for (final rawItem in (_order?['items'] as List?) ?? []) {
+      if (rawItem is! Map) continue;
+      for (final rawJob in rawItem['kitchen_print_jobs'] as List? ?? []) {
+        if (rawJob is Map && rawJob['status'] != 'printed') {
+          pending.add(Map<String, dynamic>.from(rawJob));
+        }
+      }
+    }
+    return pending;
+  }
+
+  bool get _showKitchenPrintStatus {
+    final status = _order?['status']?.toString();
+    return _sendingToKitchen ||
+        _kitchenPrintsComplete ||
+        _pendingKitchenPrintJobs.isNotEmpty ||
+        _kitchenPrintFeedback != null ||
+        (['sent', 'received'].contains(status) && !_kitchenPrintsComplete);
+  }
 
   @override
   void initState() {
@@ -129,6 +168,8 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _markItemReceived(dynamic item) async {
+    if (!AuthSession.hasPermission('pos.orders.receive')) return;
+
     final itemId = int.tryParse(item['id'].toString());
 
     if (itemId == null || _receivingItems.contains(itemId)) {
@@ -174,6 +215,8 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _sendToKitchen() async {
+    if (!AuthSession.hasPermission('pos.orders.send')) return;
+
     final items = (_order?['items'] as List?) ?? [];
 
     if (items.isEmpty) {
@@ -191,38 +234,94 @@ class _OrderScreenState extends State<OrderScreen> {
     setState(() {
       _sendingToKitchen = true;
       _sendProgress = 1;
+      _kitchenPrintFeedback = null;
     });
 
     try {
-      await _apiService.sendOrderToKitchen(orderId: widget.orderId);
+      final order = _order;
+      if (order == null) {
+        throw Exception('No se pudo cargar la orden para enviarla a cocina.');
+      }
+
+      // Laravel creates one pending job per product and printer. The app only
+      // prints these pending destinations, then records each result separately.
+      final prepared = await _apiService.sendOrderToKitchen(
+        orderId: widget.orderId,
+      );
+      final printerGroups = (prepared['printers'] as List? ?? [])
+          .map((raw) => Map<String, dynamic>.from(raw as Map))
+          .toList();
+      final orderForPrinting = Map<String, dynamic>.from(order);
+      orderForPrinting['sent_by_name'] = await AuthSession.getUserName();
+
+      final failures = <String>[];
+      for (final group in printerGroups) {
+        final printer = Map<String, dynamic>.from(group['printer'] as Map);
+        final jobs = (group['jobs'] as List? ?? [])
+            .map((raw) => Map<String, dynamic>.from(raw as Map))
+            .toList();
+        final jobIds = jobs
+            .map((job) => int.tryParse(job['id']?.toString() ?? ''))
+            .whereType<int>()
+            .toList();
+        final itemsToPrint = jobs
+            .where((job) => job['item'] is Map)
+            .map((job) => Map<String, dynamic>.from(job['item'] as Map))
+            .toList();
+
+        try {
+          await _printerService.printKitchenOrder(
+            order: orderForPrinting,
+            printer: printer,
+            items: itemsToPrint,
+          );
+          await _apiService.recordKitchenPrintResults(
+            orderId: widget.orderId,
+            jobIds: jobIds,
+            printed: true,
+          );
+        } catch (error) {
+          final message = error.toString().replaceFirst('Exception: ', '');
+          try {
+            await _apiService.recordKitchenPrintResults(
+              orderId: widget.orderId,
+              jobIds: jobIds,
+              printed: false,
+              error: message,
+            );
+          } catch (_) {
+            // Keep the local failure visible even if the server cannot be
+            // reached to save the failure status.
+          }
+          failures.add('${printer['name'] ?? 'Impresora'}: $message');
+        }
+      }
+
+      await _loadOrder();
 
       if (!mounted) return;
 
-      // Mostramos la confirmación verde durante 1 segundo.
       setState(() {
         _sendingToKitchen = false;
         _sendProgress = 1;
-        _order?['status'] = 'sent';
       });
 
-      await Future.delayed(const Duration(seconds: 1));
-
-      if (!mounted) return;
-
-      // Regresamos a la lista de órdenes indicando
-      // que hubo un cambio para que se actualice.
-      Navigator.pop(context, true);
+      if (failures.isEmpty) {
+        setState(() => _kitchenPrintFeedback = null);
+      } else {
+        setState(() {
+          _sendProgress = 0;
+          _kitchenPrintFeedback = failures.join(' · ');
+        });
+      }
     } catch (e) {
       if (!mounted) return;
 
       setState(() {
         _sendingToKitchen = false;
         _sendProgress = 0;
+        _kitchenPrintFeedback = e.toString().replaceFirst('Exception: ', '');
       });
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('No fue posible enviar la orden: $e')),
-      );
     }
   }
 
@@ -311,6 +410,8 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _openCatalog() async {
+    if (!AuthSession.hasPermission('pos.orders.create')) return;
+
     final added = await Navigator.push(
       context,
       MaterialPageRoute(
@@ -328,6 +429,8 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _editOrderItem(dynamic item) async {
+    if (!AuthSession.hasPermission('pos.orders.edit')) return;
+
     try {
       final productId = int.parse(item['product_id'].toString());
 
@@ -362,6 +465,8 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Future<void> _deleteOrderItem(dynamic item) async {
+    if (!AuthSession.hasPermission('pos.orders.edit')) return;
+
     final productName = item['product_name']?.toString() ?? 'este producto';
 
     final confirmed = await showDialog<bool>(
@@ -405,6 +510,7 @@ class _OrderScreenState extends State<OrderScreen> {
       if (!mounted) return;
 
       await _loadOrder();
+      if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Producto eliminado correctamente.')),
@@ -418,6 +524,53 @@ class _OrderScreenState extends State<OrderScreen> {
     }
   }
 
+  Future<void> _confirmDeleteOrder() async {
+    if (!AuthSession.hasPermission('pos.orders.delete') || _deletingOrder) {
+      return;
+    }
+
+    final status = _order?['status']?.toString();
+    final wasSent = status == 'sent' || status == 'received';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Eliminar orden'),
+        content: Text(
+          wasSent
+              ? 'Esta orden ya fue enviada a cocina. Se eliminará del sistema, pero el personal de cocina podría estar preparándola. Confirma que ya fue avisado. Esta acción no se puede deshacer.'
+              : 'Se eliminará la orden y sus productos. Esta acción no se puede deshacer.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancelar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Eliminar orden'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _deletingOrder = true);
+    try {
+      await _apiService.deleteOrder(orderId: widget.orderId);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('No fue posible eliminar la orden: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _deletingOrder = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final items = (_order?['items'] as List?) ?? [];
@@ -428,6 +581,10 @@ class _OrderScreenState extends State<OrderScreen> {
     final tax = double.tryParse(_order?['tax']?.toString() ?? '0') ?? 0;
 
     final total = double.tryParse(_order?['total']?.toString() ?? '0') ?? 0;
+    final status = _order?['status']?.toString();
+    final canDeleteOrder =
+        AuthSession.hasPermission('pos.orders.delete') &&
+        ['open', 'sent', 'received'].contains(status);
 
     return Scaffold(
       backgroundColor: const Color(0xFFF6F7F9),
@@ -439,7 +596,7 @@ class _OrderScreenState extends State<OrderScreen> {
         leading: IconButton(
           icon: const Icon(Icons.arrow_back_rounded, color: Color(0xFF334155)),
           onPressed: () {
-            Navigator.pop(context);
+            Navigator.pop(context, true);
           },
         ),
         title: Column(
@@ -459,6 +616,32 @@ class _OrderScreenState extends State<OrderScreen> {
             ),
           ],
         ),
+        actions: [
+          if (_kitchenPrintsComplete)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Tooltip(
+                message: 'Envío completado a todas las impresoras configuradas',
+                child: Icon(
+                  Icons.check_circle_rounded,
+                  color: Color(0xFF16A34A),
+                  size: 25,
+                ),
+              ),
+            ),
+          if (canDeleteOrder)
+            IconButton(
+              tooltip: 'Eliminar orden',
+              onPressed: _deletingOrder ? null : _confirmDeleteOrder,
+              icon: _deletingOrder
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.delete_outline_rounded, color: Colors.red),
+            ),
+        ],
       ),
 
       body: Column(
@@ -579,7 +762,7 @@ class _OrderScreenState extends State<OrderScreen> {
                     itemCount: _order?['status'] == 'open'
                         ? items.length + 1
                         : items.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    separatorBuilder: (_, _) => const SizedBox(height: 12),
                     itemBuilder: (context, index) {
                       if (index == items.length) {
                         if (_order?['status'] != 'open') {
@@ -606,6 +789,10 @@ class _OrderScreenState extends State<OrderScreen> {
             ),
             child: Column(
               children: [
+                if (_showKitchenPrintStatus) ...[
+                  _buildKitchenPrintStatus(),
+                  const SizedBox(height: 12),
+                ],
                 _summaryRow('Subtotal', 'L ${subtotal.toStringAsFixed(2)}'),
 
                 const SizedBox(height: 8),
@@ -622,8 +809,10 @@ class _OrderScreenState extends State<OrderScreen> {
 
                 const SizedBox(height: 16),
 
-                _order?['status'] == 'sent'
-                    ? _buildSentToKitchenStatus()
+                _kitchenPrintsComplete
+                    ? const SizedBox.shrink()
+                    : !AuthSession.hasPermission('pos.orders.send')
+                    ? _buildSendPermissionDenied()
                     : items.isEmpty
                     ? _buildDisabledSendToKitchen()
                     : _buildSendToKitchenSlider(),
@@ -635,26 +824,92 @@ class _OrderScreenState extends State<OrderScreen> {
     );
   }
 
-  Widget _buildSentToKitchenStatus() {
+  Widget _buildSendPermissionDenied() {
     return Container(
       width: double.infinity,
-      height: 62,
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: const Color(0xFFDCFCE7),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFF86EFAC)),
+        color: const Color(0xFFFFF7ED),
+        borderRadius: BorderRadius.circular(16),
       ),
-      child: const Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+      child: const Text(
+        'Tu rol no tiene permiso para enviar órdenes a cocina.',
+        textAlign: TextAlign.center,
+        style: TextStyle(color: Color(0xFF9A3412), fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+
+  Widget _buildKitchenPrintStatus() {
+    final complete = _kitchenPrintsComplete;
+    final pendingNames = _pendingKitchenPrintJobs
+        .map((job) => job['printer_name']?.toString().trim() ?? '')
+        .where((name) => name.isNotEmpty)
+        .toSet()
+        .join(', ');
+    final detail = complete
+        ? 'La comanda se envió a todas las impresoras configuradas.'
+        : _sendingToKitchen
+        ? 'Enviando la comanda a las impresoras…'
+        : pendingNames.isNotEmpty
+        ? 'Pendiente en: $pendingNames. Al reintentar, las impresoras que ya respondieron se omiten.'
+        : (_kitchenPrintFeedback ??
+              'Hay destinos de impresión pendientes. Puedes reintentar desde aquí.');
+    final background = complete
+        ? const Color(0xFFDCFCE7)
+        : const Color(0xFFFFF7ED);
+    final border = complete ? const Color(0xFF86EFAC) : const Color(0xFFFED7AA);
+    final foreground = complete
+        ? const Color(0xFF15803D)
+        : const Color(0xFF9A3412);
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.check_circle_rounded, color: Color(0xFF16A34A), size: 24),
-          SizedBox(width: 10),
-          Text(
-            'Orden enviada a cocina',
-            style: TextStyle(
-              color: Color(0xFF15803D),
-              fontSize: 15,
-              fontWeight: FontWeight.w800,
+          Icon(
+            complete
+                ? Icons.check_circle_rounded
+                : Icons.pending_actions_rounded,
+            color: foreground,
+            size: 22,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  complete
+                      ? 'Envío completado'
+                      : _sendingToKitchen
+                      ? 'Enviando a cocina'
+                      : 'Impresión pendiente',
+                  style: TextStyle(
+                    color: foreground,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  detail,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: foreground,
+                    fontSize: 11,
+                    height: 1.3,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -740,6 +995,17 @@ class _OrderScreenState extends State<OrderScreen> {
   }
 
   Widget _buildAddProductButton() {
+    if (!AuthSession.hasPermission('pos.orders.create')) {
+      return const Padding(
+        padding: EdgeInsets.all(16),
+        child: Text(
+          'Tu rol no tiene permiso para agregar productos a la orden.',
+          textAlign: TextAlign.center,
+          style: TextStyle(color: Color(0xFF64748B)),
+        ),
+      );
+    }
+
     return Center(
       child: Material(
         color: Colors.transparent,
@@ -775,6 +1041,7 @@ class _OrderScreenState extends State<OrderScreen> {
     final itemTotal = double.tryParse(item['total']?.toString() ?? '0') ?? 0;
 
     final modifiers = (item['modifiers'] as List?) ?? [];
+    final notes = item['notes']?.toString().trim() ?? '';
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -828,7 +1095,8 @@ class _OrderScreenState extends State<OrderScreen> {
                 ),
               ),
 
-              if (_order?['status'] == 'open')
+              if (_order?['status'] == 'open' &&
+                  AuthSession.hasPermission('pos.orders.edit'))
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -912,6 +1180,26 @@ class _OrderScreenState extends State<OrderScreen> {
                 ),
               );
             }),
+          ],
+
+          if (notes.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF7ED),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                'Comentario: $notes',
+                style: const TextStyle(
+                  color: Color(0xFF9A3412),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
           ],
 
           const SizedBox(height: 10),
@@ -1002,7 +1290,7 @@ class _OrderScreenState extends State<OrderScreen> {
                           ],
                         ),
                       )
-                    else
+                    else if (AuthSession.hasPermission('pos.orders.receive'))
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton.icon(
@@ -1028,7 +1316,9 @@ class _OrderScreenState extends State<OrderScreen> {
                             ),
                           ),
                         ),
-                      ),
+                      )
+                    else
+                      const SizedBox.shrink(),
                   ],
                 );
               },

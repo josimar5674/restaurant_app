@@ -48,8 +48,12 @@ class _StartupScreenState extends State<StartupScreen> {
   Future<void> _checkDevice() async {
     try {
       final deviceId = await _deviceService.getDeviceId();
+      final deviceName = await _deviceService.getDeviceName();
 
-      final trusted = await _apiService.checkDevice(deviceId);
+      final trusted = await _apiService.checkDevice(
+        deviceId,
+        name: deviceName,
+      );
 
       if (!mounted) return;
 

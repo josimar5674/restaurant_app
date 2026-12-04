@@ -6,11 +6,15 @@ import 'checkout_payment_screen.dart';
 class SingleAccountScreen extends StatefulWidget {
   final int tableId;
   final String tableName;
+  final int? clientId;
+  final String clientName;
 
   const SingleAccountScreen({
     super.key,
     required this.tableId,
     required this.tableName,
+    this.clientId,
+    this.clientName = 'Consumidor final',
   });
 
   @override
@@ -24,6 +28,7 @@ class _SingleAccountScreenState extends State<SingleAccountScreen> {
   String? _error;
   Map<String, dynamic>? _checkout;
   bool _creatingAccount = false;
+  int? _discountedAccountId;
 
   @override
   void initState() {
@@ -33,6 +38,48 @@ class _SingleAccountScreenState extends State<SingleAccountScreen> {
 
   Future<void> _loadCheckout() async {
     try {
+      await _apiService.clearEmptyCheckoutAccounts(tableId: widget.tableId);
+      final openAccount = await _apiService.getOpenCheckoutAccount(
+        tableId: widget.tableId,
+      );
+
+      if (openAccount?['name'] == 'Cuenta por productos') {
+        throw Exception(
+          'Ya existe una cuenta por productos pendiente. Continúa esa cuenta antes de cambiar la modalidad.',
+        );
+      }
+
+      final existingAccount = openAccount;
+      final applications = (existingAccount?['discounts'] as List? ?? []);
+      if (existingAccount != null &&
+          existingAccount['name'] == 'Cuenta de mesa' &&
+          (applications.isNotEmpty || existingAccount['invoice'] is Map)) {
+        final accountId = int.parse(existingAccount['id'].toString());
+        _discountedAccountId = accountId;
+        final orders = (existingAccount['orders'] as List? ?? [])
+            .whereType<Map>()
+            .map((order) => Map<String, dynamic>.from(order))
+            .toList();
+        final items = <Map<String, dynamic>>[];
+        for (final order in orders) {
+          for (final rawItem in order['items'] as List? ?? []) {
+            if (rawItem is Map) {
+              items.add({
+                ...Map<String, dynamic>.from(rawItem),
+                'order_id': order['id'],
+              });
+            }
+          }
+        }
+        if (!mounted) return;
+        setState(() {
+          _checkout = {...existingAccount, 'orders': orders, 'items': items};
+          _loading = false;
+          _error = null;
+        });
+        return;
+      }
+
       final result = await _apiService.getTableCheckout(
         tableId: widget.tableId,
       );
@@ -61,9 +108,19 @@ class _SingleAccountScreenState extends State<SingleAccountScreen> {
 
     try {
       // Crear la cuenta consolidada en Laravel.
-      final createdAccount = await _apiService.createCheckoutAccount(
-        tableId: widget.tableId,
-      );
+      final createdAccount = _discountedAccountId == null
+          ? await _apiService.createCheckoutAccount(
+              tableId: widget.tableId,
+              clientId: widget.clientId,
+            )
+          : {'id': _discountedAccountId};
+
+      if (_discountedAccountId != null) {
+        await _apiService.setCheckoutAccountClient(
+          accountId: _discountedAccountId!,
+          clientId: widget.clientId,
+        );
+      }
 
       // Recuperar la cuenta con sus órdenes y productos.
       final account = await _apiService.getCheckoutAccount(
@@ -74,15 +131,20 @@ class _SingleAccountScreenState extends State<SingleAccountScreen> {
       if (!mounted) return;
 
       // Abrir la pantalla de pagos.
-      await Navigator.push(
+      final paid = await Navigator.push<bool>(
         context,
         MaterialPageRoute(
           builder: (_) => CheckoutPaymentScreen(
             account: account,
             tableName: widget.tableName,
+            clientName: widget.clientName,
           ),
         ),
       );
+
+      if (paid == true && mounted) {
+        Navigator.pop(context, true);
+      }
     } catch (e) {
       if (!mounted) return;
 
@@ -303,7 +365,9 @@ class _SingleAccountScreenState extends State<SingleAccountScreen> {
                   label: Text(
                     _creatingAccount
                         ? 'Creando cuenta...'
-                        : 'Crear cuenta de cobro',
+                        : _discountedAccountId == null
+                        ? 'Crear cuenta de cobro'
+                        : 'Continuar al cobro',
                   ),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFFF97316),

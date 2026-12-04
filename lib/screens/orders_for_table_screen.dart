@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
+import '../services/auth_session.dart';
 
 import '../services/api_service.dart';
 import 'order_screen.dart';
 import 'dart:async';
 import 'close_table_screen.dart';
+import 'order_history_screen.dart';
+import 'pre_account_screen.dart';
 
 class OrdersForTableScreen extends StatefulWidget {
   final int tableId;
@@ -23,8 +26,10 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
   final ApiService _apiService = ApiService();
 
   bool _loading = true;
+  bool _preAccountEnabled = false;
   String? _error;
   List<dynamic> _orders = [];
+  int? _currentUserId;
   Timer? _kitchenTimer;
   DateTime _currentTime = DateTime.now();
 
@@ -33,6 +38,7 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
     super.initState();
 
     _loadOrders();
+    _loadPreAccountAvailability();
 
     _kitchenTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
@@ -49,13 +55,14 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
     super.dispose();
   }
 
-  Future<void> _loadOrders() async {
+  Future<void> _loadOrders({bool showLoading = true}) async {
     setState(() {
-      _loading = true;
+      _loading = showLoading;
       _error = null;
     });
 
     try {
+      final currentUserId = await AuthSession.getUserId();
       final result = await _apiService.getActiveOrdersForTable(
         tableId: widget.tableId,
       );
@@ -64,6 +71,7 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
 
       setState(() {
         _orders = result['orders'] ?? [];
+        _currentUserId = currentUserId;
         _loading = false;
       });
     } catch (e) {
@@ -76,10 +84,116 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
     }
   }
 
+  bool get _canViewCheckout =>
+      AuthSession.hasPermission('pos.checkout.view') ||
+      AuthSession.hasPermission('pos.checkout.close') ||
+      AuthSession.hasPermission('pos.checkout.pay');
+
+  int? get _assignedUserId {
+    for (final order in _orders) {
+      if (order is! Map) continue;
+      final user = order['user'];
+      final rawId = order['user_id'] ?? (user is Map ? user['id'] : null);
+      final id = int.tryParse(rawId?.toString() ?? '');
+      if (id != null) return id;
+    }
+    return null;
+  }
+
+  String? get _assignedUserName {
+    for (final order in _orders) {
+      if (order is! Map || order['user'] is! Map) continue;
+      final user = order['user'] as Map;
+      final name = [user['first_name'], user['last_name']]
+          .where((part) => part != null && part.toString().trim().isNotEmpty)
+          .join(' ')
+          .trim();
+      if (name.isNotEmpty) return name;
+    }
+    return null;
+  }
+
+  bool get _assignedToAnotherUser {
+    final assignedId = _assignedUserId;
+    return _orders.isNotEmpty &&
+        assignedId != null &&
+        _currentUserId != assignedId;
+  }
+
+  bool _orderPrintsComplete(dynamic order) {
+    if (order is! Map) return false;
+    final items = order['items'] as List? ?? [];
+    if (items.isEmpty) return false;
+
+    return items.every((rawItem) {
+      if (rawItem is! Map) return false;
+      final jobs = rawItem['kitchen_print_jobs'] as List? ?? [];
+      return jobs.isNotEmpty &&
+          jobs.every((job) => job is Map && job['status'] == 'printed');
+    });
+  }
+
+  Future<void> _loadPreAccountAvailability() async {
+    if (!_canViewCheckout) return;
+
+    try {
+      final configuration = await _apiService.getFiscalConfiguration();
+      if (!mounted) return;
+
+      setState(() {
+        _preAccountEnabled = configuration?['precuenta_habilitada'] == true;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _preAccountEnabled = false);
+    }
+  }
+
+  Future<void> _openPreAccount() async {
+    if (!_preAccountEnabled || !_canViewCheckout) return;
+
+    try {
+      final result = await _apiService.getPreAccount(tableId: widget.tableId);
+      final checkout = Map<String, dynamic>.from(result['checkout'] as Map);
+      final items = (checkout['items'] as List?) ?? [];
+
+      if (!mounted) return;
+      if (items.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No hay productos para la precuenta.')),
+        );
+        return;
+      }
+
+      final business = result['business'] is Map
+          ? Map<String, dynamic>.from(result['business'] as Map)
+          : <String, dynamic>{};
+
+      await Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PreAccountScreen(
+            checkout: checkout,
+            business: business,
+            tableName: widget.tableName,
+            tableId: widget.tableId,
+            account: result['account'] is Map
+                ? Map<String, dynamic>.from(result['account'] as Map)
+                : null,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No fue posible generar la precuenta: $e')),
+      );
+    }
+  }
+
   Future<void> _openOrder(dynamic order) async {
     final orderId = int.parse(order['id'].toString());
 
-    final changed = await Navigator.push(
+    await Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => OrderScreen(
@@ -90,20 +204,34 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
       ),
     );
 
-    if (changed == true && mounted) {
-      await _loadOrders();
+    if (mounted) {
+      await _loadOrders(showLoading: false);
     }
   }
 
   Future<void> _createNewOrder() async {
+    if (!AuthSession.hasPermission('pos.orders.create')) return;
+    if (_assignedToAnotherUser) return;
+
     try {
       final result = await _apiService.createOrder(tableId: widget.tableId);
-
       final order = result['order'];
 
       if (!mounted) return;
 
-      await _openOrder(order);
+      if (order is! Map) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              result['message']?.toString() ?? 'No fue posible crear la orden.',
+            ),
+          ),
+        );
+        await _loadOrders();
+        return;
+      }
+
+      await _openOrder(Map<String, dynamic>.from(order));
     } catch (e) {
       if (!mounted) return;
 
@@ -198,29 +326,56 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
         foregroundColor: const Color(0xFF0F172A),
         elevation: 0,
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: TextButton.icon(
-              onPressed: _orders.isEmpty
-                  ? null
-                  : () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => CloseTableScreen(
-                            tableId: widget.tableId,
-                            tableName: widget.tableName,
+          IconButton(
+            tooltip: 'Historial de órdenes',
+            icon: const Icon(Icons.history_rounded),
+            onPressed: () async {
+              final reopened = await Navigator.push<bool>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => OrderHistoryScreen(
+                    tableId: widget.tableId,
+                    tableName: widget.tableName,
+                  ),
+                ),
+              );
+              if (reopened == true && mounted) {
+                await _loadOrders(showLoading: false);
+              }
+            },
+          ),
+          if (_preAccountEnabled && _orders.isNotEmpty && _canViewCheckout)
+            IconButton(
+              tooltip: 'Generar precuenta',
+              icon: const Icon(Icons.receipt_long_outlined),
+              onPressed: _openPreAccount,
+            ),
+          if (AuthSession.hasPermission('pos.checkout.close'))
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: TextButton.icon(
+                onPressed: _orders.isEmpty
+                    ? null
+                    : () async {
+                        await Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => CloseTableScreen(
+                              tableId: widget.tableId,
+                              tableName: widget.tableName,
+                            ),
                           ),
-                        ),
-                      );
-                    },
-              icon: const Icon(Icons.point_of_sale_rounded),
-              label: const Text('Cerrar mesa'),
-              style: TextButton.styleFrom(
-                foregroundColor: const Color(0xFFEA580C),
+                        );
+                        if (!mounted) return;
+                        await _loadOrders();
+                      },
+                icon: const Icon(Icons.point_of_sale_rounded),
+                label: const Text('Cerrar mesa'),
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFEA580C),
+                ),
               ),
             ),
-          ),
         ],
       ),
       body: _buildBody(),
@@ -284,25 +439,36 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
 
           const SizedBox(height: 16),
 
-          SizedBox(
-            width: double.infinity,
-            height: 60,
-            child: ElevatedButton.icon(
-              onPressed: _createNewOrder,
-              icon: const Icon(Icons.add_rounded),
-              label: const Text(
-                'Nueva orden',
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFF97316),
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
+          if (AuthSession.hasPermission('pos.orders.create'))
+            SizedBox(
+              width: double.infinity,
+              height: 60,
+              child: ElevatedButton.icon(
+                onPressed: _assignedToAnotherUser ? null : _createNewOrder,
+                icon: Icon(
+                  _assignedToAnotherUser
+                      ? Icons.lock_outline_rounded
+                      : Icons.add_rounded,
+                ),
+                label: Text(
+                  _assignedToAnotherUser
+                      ? 'Mesa asignada a ${_assignedUserName ?? 'otro mesero'}'
+                      : 'Nueva orden',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: _assignedToAnotherUser
+                      ? const Color(0xFFE2E8F0)
+                      : const Color(0xFFF97316),
+                  foregroundColor: _assignedToAnotherUser
+                      ? const Color(0xFF64748B)
+                      : Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -347,12 +513,27 @@ class _OrdersForTableScreenState extends State<OrdersForTableScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Orden #${order['id']}',
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
+                    Row(
+                      children: [
+                        Text(
+                          'Orden #${order['id']}',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        if (_orderPrintsComplete(order)) ...[
+                          const SizedBox(width: 7),
+                          const Tooltip(
+                            message: 'Envío completado a todas las impresoras',
+                            child: Icon(
+                              Icons.check_circle_rounded,
+                              color: Color(0xFF16A34A),
+                              size: 19,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 6),
                     Row(
